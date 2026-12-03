@@ -107,6 +107,8 @@ GENRE_FILTER_SLEEP_MS = _get_int("GENRE_FILTER_SLEEP_MS", 200)
 SYNC_INTERVAL_HOURS = _get_int("SYNC_INTERVAL_HOURS", 12)
 # Synchronize once immediately on start (1) or only after the interval (0).
 RUN_ON_START = os.environ.get("RUN_ON_START", "1") == "1"
+CHARTS_SCENE_AUTO_DOWNLOAD_ENABLED = os.environ.get(
+    "CHARTS_SCENE_AUTO_DOWNLOAD_ENABLED", "0").strip().lower() in ("1", "true", "yes", "on")
 
 # --- Resync trigger (from charts-import) ---
 # charts-import drops a signal file after an import so the playlist is updated
@@ -383,7 +385,7 @@ _DEFAULT_CHARTS = [
             {"type": "playlist", "source": "658561775", "limit": "all", "enabled": True},
         ],
         "name": "mundart.m3u",
-        "title": "Schweizer Mundart \U0001F1E8\U0001F1ED",
+        "title": "Schweizer Musik \U0001F1E8\U0001F1ED",
         "missing": "missing-mundart.txt",
     },
 ]

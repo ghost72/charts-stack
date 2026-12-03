@@ -2,6 +2,9 @@
 
 # charts-recommend
 
+Valid global song mappings from [charts-config](../charts-config) count as
+present on the next match; invalid targets fall back to normal matching.
+
 **Multi-user download ("Nachlade") service:** grows the **shared library** from
 the **public listening taste of several ListenBrainz users**. The service writes
 **no playlists** anymore – anything not yet in the library is downloaded
@@ -85,13 +88,13 @@ Last.fm (optional)  ─┘                        charts-download ─► slskd �
      charts-sync).
 5. Pushover notification ("X new songs to download from the taste of N users").
 
-For `PUSHOVER_DEVICE`, multiple devices are possible, comma-separated (e.g.
+For `PUSHOVER_DEVICE_RECOMMEND` in the central `.env`, multiple devices are possible, comma-separated (e.g.
 `iPhone-Max,Tablet-Anna`) — one message is sent per device. All devices
-belong to the same Pushover account. Empty field = delivery to all devices of
-the account. Invalid/disabled device names are stripped before sending —
+belong to the same Pushover account. Empty field = no notification, without a
+global fallback. Invalid/disabled device names are stripped before sending —
 otherwise Pushover delivers an unknown name to **all** devices instead (double
 push). The device list used for this is cached for `PUSHOVER_DEVICES_TTL`
-seconds (default `3600`).
+seconds (default `3600`). Failed validation prevents delivery.
 
 `PUSHOVER_SOUND` controls the notification sound of this service (code default
 `falling`). Valid Pushover sounds: `pushover, magic, cosmic, intermission,
@@ -222,7 +225,7 @@ containers.
 | Host path | Purpose |
 |-----------|-------|
 | `/volume2/music/Music` | library – only a **scanned** source (read-only), no playlists are written anymore |
-| `/volume2/music/Charts` | shared folder: `missing-recommend.txt` |
+| `charts-stack/state` | shared state: `missing-recommend.txt` |
 
 ## Presence guard (no re-download of songs that only survive in compilations)
 

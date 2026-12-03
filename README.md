@@ -53,19 +53,99 @@ any Subsonic client works, on any platform.
 | **charts-config** | Password-protected web UI (port 5058) with source finder, Energy browser, general artist/scene playlists and optional main playlist filter, and manual tag editor | service |
 | **slskd** | Soulseek client, the download engine (needs its own Soulseek login) | service |
 
-### The glue: two shared folders + the manifest
+### Shared storage and the manifest
 
-All services share **one host folder** (`MUSIC_ROOT`, e.g. `/volume2/music`) with
-two subfolders:
+Services share the project state and two folders under `MUSIC_ROOT` (for example
+`/volume2/music`):
 
 - **`MUSIC_ROOT/Music`** – your Navidrome library (read + playlists written).
-- **`MUSIC_ROOT/Charts`** – slskd downloads, the `missing-*.txt`, state, and the
-  **manifest** (`.charts-manifest.json`).
+- **`MUSIC_ROOT/Charts`** – slskd downloads and quarantine.
+- **`./state`** – shared operational data, including artist selections, the
+  manifest, missing lists, caches and status. Back up this directory along
+  with the project configuration.
 
 The **manifest** is the glue: charts-download/-songrequest write clean metadata
 per downloaded file; charts-import reads it and tags/imports the file correctly.
 slskd downloads into `Charts/` (its `/downloads`), which is exactly where
 charts-import looks.
+
+Each Charts service checks `state/.charts-state-ready` before starting; no
+separate check container is needed. The `scripts/` directory, including
+`scripts/state_guard.sh` and `scripts/migrate_shared_state.py`, is part of the
+distribution and must be copied with `compose.yml`; it is not generated at
+startup. The migration script creates `state/` and its marker only after
+successful preparation. An empty directory created by Docker is not enough.
+See [shared-state migration](#shared-state-migration) before starting a new or
+existing installation.
+
+When upgrading an installation that still has the earlier one-shot
+`charts-state-check` container, recreate the Charts services with the new
+Compose file and guard script, then inspect and remove only that stopped,
+obsolete container. Do not remove unrelated orphan containers or volumes.
+
+### Shared-state migration
+
+Back up the existing configuration and state first. Copy the application,
+Compose file and both `scripts/` files from the same version
+without replacing `.env` or runtime data. Stop **all** stack services before
+copying state; do not run the old and new layouts simultaneously. The script
+copies and checksums state files, leaves originals untouched, and refuses an
+existing destination. If copying fails, leave services stopped; no ready marker
+is published. Inspect the reported error before retrying. Do not remove the
+originals until the new layout and backups have been verified.
+
+The script selects `.charts-*`, `.songrequest-*`, `.artist-data-*`,
+`.artist-selection-*`, known resync signals, `missing*.txt` and the metadata
+backfill state. It excludes locks and audio. Inspect the effective configured
+paths of **every** service first: for additional state files directly in the
+old Charts directory, pass `--extra-state filename` for each one. An override
+outside that directory, a nested custom path, or a path still pointing to the
+old `/music/Charts` requires a separately reviewed migration and configuration
+change; do not silently proceed. Keep external configuration such as slskd's
+`SLSKD_CONFIG_DIR` in the backup scope too.
+
+Set `MUSIC_ROOT`, `PUID` and `PGID` in the shell to the actual values from your
+configuration. On an existing installation with artist assignments, include
+`--require-selection`; it refuses to proceed if that file is missing or invalid.
+For a fresh installation, omit that flag; the empty Music and Charts
+directories must already exist. Do not create `state/` yourself. If an earlier
+start created it without a marker, inspect it before proceeding; the migration
+refuses any existing destination to avoid overwriting data.
+The example requires the `python:3.12-slim` image; on a fresh machine, run
+`docker pull python:3.12-slim` first if it is not already present.
+
+```sh
+# Replace the example values with your own, then run in the project directory.
+export MUSIC_ROOT=/volume2/music
+export PUID=1027 PGID=100
+(
+  set -e
+  test -d "$MUSIC_ROOT/Charts" && test -d "$MUSIC_ROOT/Music"
+  test ! -e state && test ! -L state
+  docker image inspect python:3.12-slim >/dev/null
+  docker compose config --quiet
+  docker compose build charts-config charts-import charts-dashboard charts-songrequest
+  docker compose stop
+  ids="$(docker compose ps -a -q)"
+  for id in $ids; do
+    test "$(docker inspect --format '{{.State.Running}}' "$id")" = false
+  done
+  docker run --rm --network none --user 0:0 \
+    -v "$MUSIC_ROOT/Charts:/migration/charts:ro" \
+    -v "$MUSIC_ROOT/Music:/migration/music:ro" \
+    -v "$PWD:/project" \
+    python:3.12-slim python /project/scripts/migrate_shared_state.py \
+    --charts /migration/charts --music /migration/music --target /project/state \
+    --uid "$PUID" --gid "$PGID" --require-selection
+  docker compose up -d
+)
+```
+
+Verify actual mounts, artist assignments, uploads, imports, queues, dashboard
+and subsequent scheduled runs. A backup protects against failures beyond this
+migration; the marker and cleanup guard are not backups. The per-service guard
+also runs when an individual service starts or restarts; it cannot protect an
+already running process if the state changes afterwards.
 
 ### Requirements
 
@@ -90,6 +170,38 @@ charts-import looks.
 > new name; already delivered ones keep the old one. **Tip:** name the Pushover
 > Application `charts-stack` when you create it, so the notifications show up
 > under that name on your phone.
+
+### Pushover: getrennte Empfänger / separate recipients
+
+Ein gemeinsamer `PUSHOVER_TOKEN` und `PUSHOVER_USER` werden für alle Dienste
+verwendet. In der zentralen `.env` hat jeder Sender eine eigene Geräteliste,
+z. B. `PUSHOVER_DEVICE_SYNC=Ghosts-iPhone,Tablet` und
+`PUSHOVER_DEVICE_WATCHDOG=Ghosts-iPhone`. Namen stammen aus demselben
+Pushover-Account. Leer oder nicht gesetzt bedeutet **keine Nachricht**,
+auch beim Watchdog. Es gibt keinen Rückfall auf das frühere globale
+`PUSHOVER_DEVICE`. Vor dem Upgrade die gewünschten Listen explizit setzen;
+bestehende Zugangsdaten nicht durch die Vorlage ersetzen. Die vorhandenen
+`PUSHOVER_<SERVICE>_ENABLED`-Schalter können zusätzlich stummschalten.
+
+Gerätenamen werden bereinigt, dedupliziert und gegen die Account-Geräteliste
+validiert. Ohne erfolgreiche Validierung wird nicht gesendet. Die Geräteliste
+wird entsprechend `PUSHOVER_DEVICES_TTL` gecacht; nach Änderungen an Geräten
+den betroffenen Dienst neu erstellen, damit kein alter Cache verwendet wird.
+`charts-songrequest` sendet nicht selbst: `charts-import` versendet die
+Verfügbarkeitsmeldung unabhängig von seinen Sammelmeldungen. Das Benutzerziel
+aus `USER_PUSHOVER_DEVICES` muss zusätzlich in `PUSHOVER_DEVICE_SONGREQUEST`
+stehen; leer unterdrückt auch Benachrichtigungen älterer Aufträge.
+
+All services share one `PUSHOVER_TOKEN` and `PUSHOVER_USER`, but each sender has
+its own comma-separated `PUSHOVER_DEVICE_<SERVICE>` list in the central `.env`.
+Empty or unset means **no notification**, including watchdog alarms. There is
+no fallback to the former global `PUSHOVER_DEVICE`. Configure desired lists
+explicitly before upgrading; do not replace live credentials with examples.
+Enable switches remain available. Failed device validation prevents delivery.
+Device lists are cached for `PUSHOVER_DEVICES_TTL`; recreate senders after
+account-device changes to clear their caches. Songrequest availability messages
+are sent by `charts-import` through a separate channel: user targets stored in
+the manifest must also appear in `PUSHOVER_DEVICE_SONGREQUEST`.
 
 ### Installation (one project, one `.env`)
 
@@ -136,7 +248,8 @@ chmod 600 .env
 chmod 700 .env-backups
 ```
 
-3. Configure and start [slskd](slskd/README.en.md#setup). The same API key
+3. Prepare the shared state using [shared-state migration](#shared-state-migration).
+   Configure and start [slskd](slskd/README.en.md#setup). The same API key
    goes in `.env` and `slskd.yml`. Then run
    `docker compose config --quiet && docker compose up -d --build`.
 4. Open `http://<server>:5058` (or your configured `CONFIG_PORT`) and sign in
@@ -144,8 +257,10 @@ chmod 700 .env-backups
 
 After deployment, the authenticated `charts-config` UI can manage the central
 `.env` in its **.env** tab. Saving rebuilds it from `.env.example`, carries
-forward existing values and preserves extra active variables. Secrets are never
-sent back to the browser. Before a file change, a private backup is written to
+forward existing values and preserves extra active variables. Credentials and
+custom variables are initially hidden; an eye button fetches and reveals one
+value at a time for any signed-in Config user. Use HTTPS and restrict access.
+Before a file change, a private backup is written to
 `.env-backups/`. `charts-config` remains unprivileged and has write access only
 for this feature to the mounted `.env` and backup directory; `.env.example` is
 read-only. The host file and backup directory must be writable by the
@@ -417,7 +532,7 @@ go **read-only** through a
 small `charts-docker-proxy` (read requests only, no container start/stop).
 Dashboard and watchdog therefore run as an unprivileged user, not as root. The
 run stats come from small JSON files each service writes into
-`Charts/.charts-status/`.
+`state/.charts-status/`.
 
 | Dashboard: live connections | charts-config: source finder |
 | --- | --- |
@@ -459,7 +574,8 @@ CHARTS_LANG=        # empty = English (default) | de = German | fr = French
    file shows the English text, so you can start incomplete.
 
 A test (`charts-sync/tests/test_i18n.py`) ensures all shipped language files
-carry the same keys and placeholders.
+carry the same keys and placeholders. Tests are maintained in the private
+development checkout and are not included in public releases.
 
 ### Contributing & Issues
 
@@ -520,19 +636,43 @@ praktisch jeder Subsonic-Client auf jeder Plattform.
 | **charts-config** | Passwortgeschützte Web-UI (Port 5058) mit Quellen-Finder, Energy-Browser, allgemeinen Künstler-/Szenen-Playlists und optionalem Hauptplaylist-Filter sowie Tag-Editor | Dienst |
 | **slskd** | Soulseek-Client, die Download-Engine (eigenes Soulseek-Login) | Dienst |
 
-### Das Bindeglied: zwei gemeinsame Ordner + das Manifest
+### Gemeinsame Speicherorte und das Manifest
 
-Alle Dienste teilen sich **einen Host-Ordner** (`MUSIC_ROOT`, z. B. `/volume2/music`)
-mit zwei Unterordnern:
+Die Dienste teilen sich den Projekt-State und zwei Ordner unter `MUSIC_ROOT`
+(z. B. `/volume2/music`):
 
 - **`MUSIC_ROOT/Music`** – deine Navidrome-Library (gelesen + Playlists geschrieben).
-- **`MUSIC_ROOT/Charts`** – slskd-Downloads, die `missing-*.txt`, der State und
-  das **Manifest** (`.charts-manifest.json`).
+- **`MUSIC_ROOT/Charts`** – slskd-Downloads und Quarantäne.
+- **`./state`** – gemeinsame Betriebsdaten, darunter Künstler-Zuordnungen,
+  Manifest, Fehllisten, Caches und Status. Dieses Verzeichnis zusammen mit der
+  Projektkonfiguration sichern.
 
 Das **Manifest** ist der Klebstoff: charts-download/-songrequest schreiben pro
 geladener Datei die sauberen Metadaten hinein; charts-import liest es und taggt/
 einsortiert die Datei korrekt. slskd lädt nach `Charts/` (= sein `/downloads`),
 genau dort sucht charts-import.
+
+Jeder Charts-Dienst prüft beim Start den State-Marker; ein zusätzlicher
+Prüfcontainer ist nicht nötig. `scripts/` mit `state_guard.sh` und
+`migrate_shared_state.py` gehört zur Auslieferung und muss zusammen mit
+`compose.yml` übernommen werden; die Skripte werden nicht automatisch erzeugt.
+Das Migrationsskript erstellt `state/` und den Marker erst nach erfolgreicher
+Vorbereitung. Ein von Docker angelegtes leeres Verzeichnis genügt nicht.
+
+Bei einem Update vom früheren einmaligen `charts-state-check` die Dienste mit
+der neuen Compose-Datei und dem Prüfskript neu erstellen. Anschliessend nur den
+gestoppten, veralteten Prüfcontainer nach Prüfung gezielt entfernen; keine
+anderen verwaisten Container oder Volumes löschen.
+
+Vor dem ersten Start und beim Umstieg die
+[State-Migration](#shared-state-migration) durchführen. **Neuinstallation:**
+Die leeren Verzeichnisse `MUSIC_ROOT/Music` und `MUSIC_ROOT/Charts` müssen
+vorhanden sein; im Beispiel `--require-selection` weglassen, da noch keine
+Künstlerauswahl existiert. Das Skript erstellt `state/` selbst. Ein bereits
+vorhandenes Ziel wird nicht überschrieben; falls ein vorheriger Start ein
+leeres `state/` angelegt hat, erst dessen Inhalt prüfen, bevor du fortfährst.
+Das Beispiel benötigt das Image `python:3.12-slim`; bei einer Neuinstallation
+gegebenenfalls vorher `docker pull python:3.12-slim` ausführen.
 
 ### Voraussetzungen
 
@@ -604,7 +744,8 @@ chmod 600 .env
 chmod 700 .env-backups
 ```
 
-3. [slskd](slskd/README.md#setup) konfigurieren und starten. In `.env` und
+3. Zuerst den gemeinsamen State gemäss [Migration](#shared-state-migration)
+   vorbereiten. [slskd](slskd/README.md#setup) konfigurieren und starten. In `.env` und
    `slskd.yml` denselben API-Schlüssel verwenden. Dann
    `docker compose config --quiet && docker compose up -d --build` ausführen.
 4. `http://<server>:5058` (bzw. den eingestellten `CONFIG_PORT`) öffnen und
@@ -613,8 +754,10 @@ chmod 700 .env-backups
 Nach der Inbetriebnahme kann die passwortgeschützte `charts-config`-Oberfläche
 die zentrale `.env` im Tab **.env** verwalten. Beim Speichern wird sie anhand
 der `.env.example` neu aufgebaut; bestehende Werte und zusätzliche aktive
-Variablen bleiben erhalten. Zugangsdaten werden nicht an den Browser
-zurückgegeben. Vor jeder Dateiänderung wird eine private Sicherung in
+Variablen bleiben erhalten. Zugangsdaten und eigene Variablen sind zunächst
+verborgen; das Auge lädt und zeigt einen Wert einzeln für jeden angemeldeten
+Config-Benutzer. HTTPS verwenden und den Zugang beschränken. Vor jeder
+Dateiänderung wird eine private Sicherung in
 `.env-backups/` angelegt. `charts-config` bleibt unprivilegiert und erhält für
 diese Funktion Schreibzugriff auf die gemountete `.env` und das
 Sicherungsverzeichnis; `.env.example` ist read-only. Die Hostdatei und das
@@ -898,7 +1041,7 @@ sondern **read-only**
 über einen kleinen `charts-docker-proxy` (nur lesende Abfragen erlaubt, kein
 Container-Start/-Stop). Dashboard und Watchdog laufen dadurch als
 unprivilegierter User, nicht als root. Die Lauf-Statistik stammt aus kleinen
-JSON-Dateien, die jeder Dienst in `Charts/.charts-status/` schreibt.
+JSON-Dateien, die jeder Dienst in `state/.charts-status/` schreibt.
 
 | Dashboard: Live-Verbindungen | charts-config: Quellen-Finder |
 | --- | --- |
@@ -950,7 +1093,8 @@ CHARTS_LANG=        # leer = Englisch (Default) | de = Deutsch | fr = Français
    unvollständig anfangen.
 
 Ein Test (`charts-sync/tests/test_i18n.py`) stellt sicher, dass alle
-mitgelieferten Sprachdateien dieselben Schlüssel und Platzhalter haben.
+mitgelieferten Sprachdateien dieselben Schlüssel und Platzhalter haben. Tests
+liegen in der privaten Entwicklungsarbeitskopie, nicht in öffentlichen Releases.
 
 ### Mitwirken & Issues
 

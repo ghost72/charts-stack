@@ -26,8 +26,8 @@ from datetime import datetime
 
 import httpx
 
-from . import (artist_catalog, config, deezer, health, library, notify, notify_budget, playlist, playlist_rules,
-               presence, status)
+from . import (artist_catalog, config, deezer, energy_feed, health, library, notify, notify_budget, playlist, playlist_mix, playlist_rules,
+               presence, song_mappings, status)
 from .i18n import t
 
 logging.basicConfig(
@@ -61,6 +61,9 @@ def _save_state(state: dict) -> None:
 
 
 def _library_path(lib, artist: str, title: str) -> str | None:
+    mapped = song_mappings.find_current(config.CHARTS_DIR, config.MUSIC_DIR, artist, title)
+    if mapped:
+        return mapped
     track, _score = lib.find_match(artist, title, config.MATCH_THRESHOLD)
     if track is not None:
         return track.path
@@ -83,7 +86,8 @@ def _write_scene_playlists(scenes, find_path, filenames) -> None:
                 current = artist_catalog.configured_scenes(selection)
                 if artist_catalog.normalize_name(scene) not in current:
                     continue
-                additions = playlist.write_scene_playlist(matches, name, scene)
+                additions = playlist.write_scene_playlist(
+                    matches, name, scene, mix=name in selection.get("mix_playlists", []))
         except (OSError, UnicodeError):
             logger.exception("Could not write Mundart scene playlist %s", name)
             continue
@@ -115,12 +119,16 @@ def _apply_locked_scene_playlist_changes() -> None:
         selection.pop("pending_scene_deletions")
         artist_catalog._atomic_write(artist_catalog._selection_path(), selection)
     disabled = selection.get("disabled_scene_playlists", {})
-    blocked = set(disabled) | set(artist_catalog.blocked_scene_filenames(selection))
+    blocked_owners = artist_catalog.blocked_scene_filenames(selection)
+    blocked_owners.update(disabled)
+    blocked = set(blocked_owners)
+    if blocked and not os.path.isdir(config.PLAYLIST_DIR):
+        raise FileNotFoundError(f"Playlist directory unavailable: {config.PLAYLIST_DIR}")
     for name in blocked:
         try:
-            playlist.remove_scene_playlist(name)
-        except OSError:
-            logger.exception("Could not remove Mundart scene playlist %s", name)
+            playlist.remove_scene_playlist(name, strict=True, expected_title=blocked_owners[name])
+        except ValueError as exc:
+            logger.warning("Disabled playlist was not removed: %s", exc)
     if os.path.isdir(config.PLAYLIST_DIR):
         try:
             playlist.migrate_scene_playlists(selection.get("scene_files", {}), blocked)
@@ -141,11 +149,15 @@ def _write_genre_playlists(lib) -> None:
         for name, rule in rules.items():
             key = artist_catalog.normalize_name(name)
             filename = artist_catalog.scene_filename(name)
-            if (key in artist_names or filename in filenames
-                    or filename in artist_catalog.blocked_scene_filenames(selection)):
+            blocked = artist_catalog.blocked_scene_filenames(selection)
+            if key in artist_names or filename in filenames:
                 raise artist_catalog.ArtistCatalogError("Genre playlist conflicts with another playlist.")
             filenames[filename] = key
-            if "genre_id" in rule:
+            if filename in blocked:
+                if artist_catalog.normalize_name(blocked[filename]) != key:
+                    raise artist_catalog.ArtistCatalogError("Genre playlist conflicts with another playlist.")
+                continue
+            if "genre_id" in rule or "sources" in rule:
                 continue
             wanted = {artist_catalog.normalize_name(genre) for genre in rule["genres"]}
             selected = sorted(
@@ -161,19 +173,39 @@ def _write_genre_playlists(lib) -> None:
                 if track.path not in seen:
                     matches.append((len(matches) + 1, track.artist, track.title, track.path))
                     seen.add(track.path)
-            playlist.write_genre_playlist(matches, filename, name)
+            playlist.write_genre_playlist(
+                matches, filename, name, mix=filename in selection.get("mix_playlists", []))
 
 
 def _sync_deezer_genres(lib) -> tuple[list, dict, list[str]]:
     selection = artist_catalog.load_selection()
+    blocked = artist_catalog.blocked_scene_filenames(selection)
     rules = {name: rule for name, rule in selection.get("genre_playlists", {}).items()
-             if "genre_id" in rule}
+             if ("genre_id" in rule or "sources" in rule)
+             and artist_catalog.scene_filename(name) not in blocked}
     downloads = []
     errors = []
     completed_rules = {}
     for name, rule in rules.items():
         try:
-            tracks = deezer.fetch_genre_chart(rule["genre_id"], rule["limit"])
+            if "sources" not in rule:
+                tracks = deezer.fetch_genre_chart(rule["genre_id"], rule["limit"])
+            else:
+                tracks = []
+                seen = set()
+                for source in rule["sources"]:
+                    if source["kind"] == "energy":
+                        batch = energy_feed.load_required("genre-xmas", source["limit"])
+                    elif source["kind"] == "genre":
+                        batch = deezer.fetch_genre_chart(source["id"], source["limit"])
+                    else:
+                        batch = deezer.fetch_playlist_source("playlist", source["id"], source["limit"])
+                    for track in batch:
+                        key = deezer._merge_key(track)
+                        if key not in seen:
+                            seen.add(key)
+                            track.position = len(tracks) + 1
+                            tracks.append(track)
         except (httpx.HTTPError, ValueError, RuntimeError) as exc:
             logger.error("Deezer genre playlist %s failed: %s", name, exc)
             errors.append(f"{name}: {exc}")
@@ -194,8 +226,8 @@ def _sync_deezer_genres(lib) -> tuple[list, dict, list[str]]:
             playlist.write_genre_playlist(matches, filename, name)
             downloads.extend((track.position, track, name) for track in tracks)
             completed_rules[name] = rule
-        logger.info("Deezer genre playlist %s: %s library matches / %s chart tracks (limit %s)",
-                    name, len(matches), len(tracks), rule["limit"])
+        logger.info("Genre playlist %s: %s library matches / %s source tracks",
+                    name, len(matches), len(tracks))
     return downloads, completed_rules, errors
 
 
@@ -275,6 +307,15 @@ def _sync_source(chart_source, lib, state: dict) -> str:
         logger.info(t("sync.source.dedup_removed", name=chart_source.title, count=removed))
     matched = deduped
     ordered = _order_matched(chart_source, matched, state)
+    if chart_source.name == "mundart.m3u":
+        selection = artist_catalog.load_selection()
+        if chart_source.name in selection.get("mix_playlists", []):
+            protected_source = any(feed.kind != "energy" for feed in chart_source.active_feeds)
+            if protected_source:
+                logger.warning("Artist mixing skipped for %s: an active source may have a ranking",
+                               chart_source.name)
+            else:
+                ordered = playlist_mix.mix_by_artist(ordered)
     playlist.write_playlist(ordered, chart_source.name, chart_source.title)
     playlist.write_missing(missing, chart_source.missing)
     if not getattr(chart_source, "_collect_artist_scenes", False):
@@ -304,12 +345,12 @@ def _write_scene_missing(download_tracks, find_path, *, genre_rules: dict | None
     if pending:
         with playlist_rules.selection_lock(config.CHARTS_DIR):
             selection = artist_catalog.load_selection()
-            active = set(artist_catalog.configured_scenes(selection)) & {
-                artist_catalog.normalize_name(scene) for scene in selection.get("scene_downloads", {})}
+            active = {scene for limits in artist_catalog.scene_download_limits(selection).values()
+                      for scene in limits}
             active.update(artist_catalog.normalize_name(name)
                           for name, rule in (genre_rules or {}).items()
                           if selection.get("genre_playlists", {}).get(name) == rule
-                          and "genre_id" in rule
+                          and ("genre_id" in rule or "sources" in rule)
                           and artist_catalog.scene_filename(name)
                           not in artist_catalog.blocked_scene_filenames(selection))
             retained = {
@@ -435,9 +476,9 @@ def _handle_notify(chart_source, matched, missing, state: dict) -> None:
             continue
         line = t("notify.source_item", name=name, received=stats[f"{kind}_raw"],
                  additional=stats[f"{kind}_new"])
-        if stats[f"{kind}_failed"]:
-            line += " " + t("notify.source_failed", count=stats[f"{kind}_failed"])
         source_lines.append(line)
+        if stats[f"{kind}_failed"]:
+            source_lines.append(t("notify.source_failed", count=stats[f"{kind}_failed"]))
     if source_lines:
         lines.extend(["", t("notify.source_header"), *source_lines,
                       "", t("notify.source_explanation")])
@@ -533,7 +574,8 @@ def run_sync() -> tuple[dict, int, int, dict]:
     lib = library.build_index(config.MUSIC_DIR)
     if not lib.tracks:
         logger.warning(t("sync.run.library_empty", dir=config.MUSIC_DIR))
-    if any("genre_id" not in rule for rule in selection.get("genre_playlists", {}).values()):
+    if any("genre_id" not in rule and "sources" not in rule
+           for rule in selection.get("genre_playlists", {}).values()):
         artist_catalog.record_library_genres(lib)
     else:
         artist_catalog.record_playlist_reservations()
@@ -714,8 +756,8 @@ def main() -> None:
     ))
 
     if config.RUN_ON_START:
+        _clear_resync_signal()
         _guarded_sync()
-        _clear_resync_signal()  # clear a signal possibly set during the run
     else:
         logger.info(t("sync.scheduler.run_on_start_off"))
 
@@ -737,24 +779,24 @@ def main() -> None:
             continue
 
         logger.info(t("sync.scheduler.triggered", trigger=trigger))
-        _guarded_sync()
         _clear_resync_signal()
+        _guarded_sync()
         next_regular = time.time() + interval_seconds
 
 
 def _resync_requested() -> bool:
-    """True when charts-import has left a resync signal."""
+    """True when an import or first Energy feed has requested a resync."""
     return os.path.exists(config.RESYNC_SIGNAL)
 
 
 def _clear_resync_signal() -> None:
-    """Remove the resync signal after a run (idempotent)."""
+    """Consume the old request before a run; preserve requests arriving during it."""
     try:
         os.remove(config.RESYNC_SIGNAL)
     except FileNotFoundError:
         pass
     except OSError as e:
-        logger.debug(t("sync.resync.clear_failed", error=e))
+        logger.warning(t("sync.resync.clear_failed", error=e))
 
 
 if __name__ == "__main__":

@@ -22,6 +22,33 @@ def valid_genre_rules(rules: object) -> bool:
     for name, rule in rules.items():
         if not valid_name(name) or not isinstance(rule, dict):
             return False
+        if "sources" in rule:
+            sources = rule["sources"]
+            if (set(rule) != {"sources"} or not isinstance(sources, list)
+                    or not 1 <= len(sources) <= 25):
+                return False
+            seen = set()
+            for source in sources:
+                if not isinstance(source, dict) or set(source) != {"kind", "id", "name", "limit"}:
+                    return False
+                kind, source_id = source["kind"], source["id"]
+                if (kind not in ("genre", "playlist", "energy")
+                        or not isinstance(source_id, str)
+                        or not valid_name(source["name"], 160)
+                        or type(source["limit"]) is not int
+                        or not 1 <= source["limit"] <= 100):
+                    return False
+                if kind in ("genre", "playlist"):
+                    if (not source_id.isascii() or not source_id.isdigit()
+                            or not 1 <= len(source_id) <= 20 or source_id.startswith("0")):
+                        return False
+                elif source_id != "xmas":
+                    return False
+                key = (kind, source_id)
+                if key in seen:
+                    return False
+                seen.add(key)
+            continue
         if "genre_id" in rule:
             genre_id = rule["genre_id"]
             if (not isinstance(genre_id, str) or not genre_id.isascii()

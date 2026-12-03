@@ -122,6 +122,7 @@ PUSHOVER_USER = os.environ.get("PUSHOVER_USER", "").strip()
 # Mute Pushover globally for this service (without deleting token/user).
 PUSHOVER_ENABLED = os.environ.get("PUSHOVER_ENABLED", "1") == "1"
 PUSHOVER_DEVICE = os.environ.get("PUSHOVER_DEVICE", "").strip()
+PUSHOVER_DEVICES_TTL = _get_int("PUSHOVER_DEVICES_TTL", 3600)
 # Pushover notification sound. Empty = account default (no sound field in the
 # request). Default for charts-hitparade: "falling".
 PUSHOVER_SOUND = os.environ.get("PUSHOVER_SOUND", "falling").strip()

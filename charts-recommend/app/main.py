@@ -30,7 +30,7 @@ import time
 
 from . import (config, lastfm, library, listenbrainz, notify, notify_budget,
                playlist,
-               presence, status)
+               presence, song_mappings, status)
 from .errors import FetchError
 from .i18n import t
 
@@ -51,6 +51,10 @@ def _match_all(lib, tracks: list[tuple[int, str, str]]):
     matched = []
     missing = []
     for pos, artist, title in tracks:
+        mapped = song_mappings.find_current(config.CHARTS_DIR, config.MUSIC_DIR, artist, title)
+        if mapped:
+            matched.append((pos, artist, title, mapped))
+            continue
         track, score = lib.find_match(artist, title, config.MATCH_THRESHOLD)
         if track:
             matched.append((pos, artist, title, track.path))

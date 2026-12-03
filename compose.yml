@@ -4,7 +4,8 @@
 # gemeinsamen .env im selben Ordner. So einfach wie moeglich:
 #
 #   1. cp .env.example .env   und die .env ausfuellen (eine einzige Datei!)
-#   2. Im Synology Container Manager ein Projekt auf diesen Ordner anlegen
+#   2. Den gemeinsamen State gemaess README vorbereiten/migrieren.
+#   3. Im Synology Container Manager ein Projekt auf diesen Ordner anlegen
 #      ODER per CLI:  docker compose up -d --build
 #
 # Speicherort: relative Mounts und Build-Kontexte folgen diesem Projektordner.
@@ -21,6 +22,13 @@
 # ist eine Liste oeffentlicher ListenBrainz-Usernamen (kein Secret), der Token
 # ist nur fuers Rate-Limit (kein Passwort), und es werden keine Playlists mehr
 # geschrieben.
+
+x-state-writer: &state-writer
+  entrypoint: ["/bin/sh", "/state-guard.sh", "rw", "/charts"]
+  command: ["python", "-u", "-m", "app.main"]
+
+x-state-reader: &state-reader
+  entrypoint: ["/bin/sh", "/state-guard.sh", "ro", "/charts"]
 
 services:
 
@@ -71,8 +79,9 @@ services:
     # blieb "healthy", obwohl slskd vom Soulseek-Server getrennt war
     # ("Disconnecting") - dann scheitern alle Suchen/Downloads still (409),
     # bis jemand manuell neu startet. Mit diesem Check wird slskd bei einem
-    # Disconnect "unhealthy" und durch "restart: unless-stopped" neu gestartet,
-    # wodurch es sich sauber neu einloggt. /api/v0/server liefert u.a.
+    # Disconnect "unhealthy". "restart: unless-stopped" allein startet einen
+    # weiterhin laufenden unhealthy-Container NICHT neu; der Zustand muss
+    # separat behandelt werden. /api/v0/server liefert u.a.
     # {"isLoggedIn":true,...}; wir pruefen genau darauf.
     # Das slskd-Image (Ubuntu 24.04) hat wget, aber kein jq -> grep auf das Flag.
     healthcheck:
@@ -96,6 +105,7 @@ services:
 
   # ── charts-sync ─ Charts holen, matchen, Playlists schreiben ─────────────
   charts-sync:
+    <<: *state-writer
     build: ./charts-sync
     image: charts-sync:latest
     container_name: charts-sync
@@ -111,7 +121,7 @@ services:
       - GENRE_FILTER_SLEEP_MS=${GENRE_FILTER_SLEEP_MS:-200}
       - MUSIC_DIR=/music/Music
       - PLAYLIST_DIR=/music/Music
-      - CHARTS_DIR=/music/Charts
+      - CHARTS_DIR=/charts
       - PLAYLIST_ORDER=${PLAYLIST_ORDER:-chart}
       - SYNC_INTERVAL_HOURS=${SYNC_INTERVAL_HOURS:-12}
       - RUN_ON_START=${RUN_ON_START:-1}
@@ -124,10 +134,10 @@ services:
       # Sidecar-Health-Datei im CHARTS_DIR.
       - SYNC_DEAD_RUNS_THRESHOLD=${SYNC_DEAD_RUNS_THRESHOLD:-6}
       - SYNC_HEALTH_FILE=${SYNC_HEALTH_FILE:-.charts-sync-health.json}
-      - STATUS_DIR=/music/Charts/.charts-status
+      - STATUS_DIR=/charts/.charts-status
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_SYNC:-}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_SYNC:-falling}
       - PUSHOVER_ENABLED=${PUSHOVER_SYNC_ENABLED:-1}
       - PUSHOVER_DEVICES_TTL=${PUSHOVER_DEVICES_TTL:-3600}
@@ -147,6 +157,8 @@ services:
       - CHARTS_LANG=${CHARTS_LANG:-}
     volumes:
       - ${MUSIC_ROOT:-/volume2/music}:/music
+      - ./state:/charts
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
       # Optionale Playlist-Definitionsdatei (nur genutzt, wenn CHARTS_FILE
       # gesetzt ist). Fehlt die Datei, ist der Mount wirkungslos/greift der
       # CHARTS-Env-Fallback. Lege charts-sync/charts.json an (oder kopiere
@@ -165,6 +177,7 @@ services:
   # hitparade.m3u + missing-hitparade.txt. Faellt die Quelle aus (0 Songs/
   # nicht erreichbar), meldet der Dienst status=error -> Dashboard + Pushover.
   charts-hitparade:
+    <<: *state-writer
     build: ./charts-hitparade
     image: charts-hitparade:latest
     container_name: charts-hitparade
@@ -176,8 +189,8 @@ services:
       - HITPARADE_ENABLED=${HITPARADE_ENABLED:-true}
       - MUSIC_DIR=/music/Music
       - PLAYLIST_DIR=/music/Music
-      - CHARTS_DIR=/music/Charts
-      - STATUS_DIR=/music/Charts/.charts-status
+      - CHARTS_DIR=/charts
+      - STATUS_DIR=/charts/.charts-status
       # Welche hitparade.ch-Charts: "singles" (Top-100, funktioniert).
       # "singles-ch" NICHT per Default - laedt per AJAX, liefert im HTML 0 Songs.
       - HITPARADE_CHARTS=${HITPARADE_CHARTS:-singles}
@@ -192,7 +205,7 @@ services:
       - NOTIFY_MISSING_LIMIT=${NOTIFY_MISSING_LIMIT:-40}
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_HITPARADE:-}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_HITPARADE:-falling}
       - PUSHOVER_ENABLED=${PUSHOVER_HITPARADE_ENABLED:-1}
       # Sprache fuer Logs/Pushover/UI (leer = Englisch, de/fr verfuegbar).
@@ -200,6 +213,8 @@ services:
       - TZ=${TZ:-Europe/Zurich}
     volumes:
       - ${MUSIC_ROOT:-/volume2/music}:/music
+      - ./state:/charts
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
       # Zentrale Sprachdateien (en/de/fr), geteilt ueber ALLE Dienste wie die
       # .env. Read-only nach /lang gemountet; der i18n-Loader liest sie dort.
       - ./lang:/lang:ro
@@ -212,6 +227,7 @@ services:
   # Kanalliste) - ein frischer Clone pollt Icecast nie ungefragt. Deaktiviert
   # laeuft der Container weiter und schreibt status=idle (graue Kachel).
   charts-energy:
+    <<: *state-writer
     build: ./charts-energy
     image: charts-energy:latest
     container_name: charts-energy
@@ -223,8 +239,8 @@ services:
       - ENERGY_ENABLED=${ENERGY_ENABLED:-false}
       - MUSIC_DIR=/music/Music
       - PLAYLIST_DIR=/music/Music
-      - CHARTS_DIR=/music/Charts
-      - STATUS_DIR=/music/Charts/.charts-status
+      - CHARTS_DIR=/charts
+      - STATUS_DIR=/charts/.charts-status
       # Kanalliste (JSON, einzeilig). Leer = nichts wird gepollt. Beispiele in
       # der .env.example und in charts-energy/README.md.
       - ENERGY_CHANNELS=${ENERGY_CHANNELS:-}
@@ -262,7 +278,8 @@ services:
       - ENERGY_LIBRARY_MISSING_FILE=${ENERGY_LIBRARY_MISSING_FILE:-missing-energy-library.txt}
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_ENERGY:-}
+      - PUSHOVER_DEVICES_TTL=${PUSHOVER_DEVICES_TTL:-3600}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_ENERGY:-falling}
       - PUSHOVER_ENABLED=${PUSHOVER_ENERGY_ENABLED:-1}
       # Sprache fuer Logs/Pushover/UI (leer = Englisch, de/fr verfuegbar).
@@ -270,6 +287,8 @@ services:
       - TZ=${TZ:-Europe/Zurich}
     volumes:
       - ${MUSIC_ROOT:-/volume2/music}:/music
+      - ./state:/charts
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
       # Optionale Kanal-Definitionsdatei (nur genutzt, wenn ENERGY_CHANNELS_FILE
       # gesetzt ist). Fehlt die Datei, greift der ENERGY_CHANNELS-Env-Fallback.
       # Lege charts-energy/energy-channels.json an (Vorlage: energy-channels.json.example).
@@ -282,6 +301,7 @@ services:
 
   # ── charts-download ─ fehlende Songs via slskd laden ─────────────────────
   charts-download:
+    <<: *state-writer
     build: ./charts-download
     image: charts-download:latest
     container_name: charts-download
@@ -311,14 +331,11 @@ services:
       - RUN_ON_START=${RUN_ON_START:-1}
       - STATUS_DIR=/charts/.charts-status
       - STATE_FILE=${DOWNLOAD_STATE_FILE:-/charts/.charts-download-state.json}
-      # Fest auf den /charts-Mount dieses Dienstes (NICHT die globale
-      # ${MANIFEST_FILE}): alle Manifest-Schreiber/-Leser muessen physisch
-      # dieselbe Datei treffen. download/upgrade/songrequest mounten /charts,
-      # charts-import mountet /music/Charts - deshalb keine geteilte Variable.
+      # Alle Manifest-Schreiber und -Leser nutzen denselben State-Mount.
       - MANIFEST_FILE=/charts/.charts-manifest.json
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_DOWNLOAD:-}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_DOWNLOAD:-falling}
       - PUSHOVER_ENABLED=${PUSHOVER_DOWNLOAD_ENABLED:-1}
       - PUSHOVER_DEVICES_TTL=${PUSHOVER_DEVICES_TTL:-3600}
@@ -326,7 +343,9 @@ services:
       - CHARTS_LANG=${CHARTS_LANG:-}
       - TZ=${TZ:-Europe/Zurich}
     volumes:
-      - ${MUSIC_ROOT:-/volume2/music}/Charts:/charts
+      - ./state:/charts
+      - ${MUSIC_ROOT:-/volume2/music}:/music:ro
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
       # Zentrale Sprachdateien (en/de/fr), geteilt ueber ALLE Dienste wie die
       # .env. Read-only nach /lang gemountet; der i18n-Loader liest sie dort.
       - ./lang:/lang:ro
@@ -335,6 +354,7 @@ services:
 
   # ── charts-import ─ Downloads in die Library einsortieren ────────────────
   charts-import:
+    <<: *state-writer
     build: ./charts-import
     image: charts-import:latest
     container_name: charts-import
@@ -342,14 +362,16 @@ services:
     user: "${PUID:-1027}:${PGID:-100}"
     environment:
       - DOWNLOADS_DIR=/music/Charts
+      - CHARTS_STATE_DIR=/charts
       - MUSIC_DIR=/music/Music
-      - STATUS_DIR=/music/Charts/.charts-status
+      - STATUS_DIR=/charts/.charts-status
       - COPY_MODE=${COPY_MODE:-1}
       - REQUIRE_MANIFEST=${REQUIRE_MANIFEST:-1}
       - KEEP_LATEST=${KEEP_LATEST:-500}
       - RETENTION_DAYS=${RETENTION_DAYS:-0}
       - TRASH_RETENTION_DAYS=${TRASH_RETENTION_DAYS:-30}
-      - REJECTED_RETENTION_DAYS=${REJECTED_RETENTION_DAYS:-14}
+      - REJECTED_RETENTION_DAYS=${REJECTED_RETENTION_DAYS:-90}
+      - MIN_BITRATE=${MIN_BITRATE:-256}
       - MIN_AGE_SECONDS=${MIN_AGE_SECONDS:-120}
       - INTERVAL_MINUTES=${IMPORT_INTERVAL_MINUTES:-30}
       - RUN_ON_START=${RUN_ON_START:-1}
@@ -371,19 +393,15 @@ services:
       - BACKFILL_SLEEP_MS=${BACKFILL_SLEEP_MS:-400}
       - BACKFILL_LIMIT=${BACKFILL_LIMIT:-0}
       - BACKFILL_RECANON=${BACKFILL_RECANON:-1}
-      # WICHTIG: charts-import mountet den Charts-Ordner als /music/Charts
-      # (Volume .../Music:/music), NICHT als /charts wie download/songrequest.
-      # Das Manifest MUSS daher hier auf /music/Charts zeigen - sonst liest
-      # import eine andere (leere) Datei als die, in die download/songrequest
-      # schreiben, und ueberspringt jeden Song mangels Manifest-Eintrag.
-      # Deshalb NICHT die globale ${MANIFEST_FILE} (= /charts/...) erben.
-      - MANIFEST_FILE=/music/Charts/.charts-manifest.json
+      - MANIFEST_FILE=/charts/.charts-manifest.json
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_IMPORT:-}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_IMPORT:-incoming}
       - PUSHOVER_ENABLED=${PUSHOVER_IMPORT_ENABLED:-1}
       - PUSHOVER_SOUND_MANUAL=${PUSHOVER_SOUND_MANUAL:-magic}
+      - PUSHOVER_SONGREQUEST_ENABLED=${PUSHOVER_SONGREQUEST_ENABLED:-1}
+      - PUSHOVER_DEVICE_SONGREQUEST=${PUSHOVER_DEVICE_SONGREQUEST:-}
       - PUSHOVER_DEVICES_TTL=${PUSHOVER_DEVICES_TTL:-3600}
       - LIDARR_URL=${LIDARR_URL:-}
       - LIDARR_API_KEY=${LIDARR_API_KEY:-}
@@ -396,12 +414,15 @@ services:
       - CHARTS_LANG=${CHARTS_LANG:-}
     volumes:
       - ${MUSIC_ROOT:-/volume2/music}:/music
+      - ./state:/charts
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
       - ./lang:/lang:ro
     env_file:
       - .env
 
   # ── charts-recommend ─ Nachladen aus mehreren ListenBrainz-Usern ─────────
   charts-recommend:
+    <<: *state-writer
     build: ./charts-recommend
     image: charts-recommend:latest
     container_name: charts-recommend
@@ -448,7 +469,7 @@ services:
       - STATUS_DIR=/charts/.charts-status
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_RECOMMEND:-}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_RECOMMEND:-falling}
       - PUSHOVER_ENABLED=${PUSHOVER_RECOMMEND_ENABLED:-1}
       - PUSHOVER_DEVICES_TTL=${PUSHOVER_DEVICES_TTL:-3600}
@@ -459,7 +480,8 @@ services:
       # Music nur noch gescannte Quelle (read-only) - der Dienst schreibt keine
       # Playlists mehr, nur die Missing-Liste nach /charts.
       - ${MUSIC_ROOT:-/volume2/music}/Music:/music/Music:ro
-      - ${MUSIC_ROOT:-/volume2/music}/Charts:/charts
+      - ./state:/charts
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
       # Zentrale Sprachdateien (en/de/fr), geteilt ueber ALLE Dienste wie die
       # .env. Read-only nach /lang gemountet; der i18n-Loader liest sie dort.
       # Texte aendern = Datei editieren + Container-Restart (kein Rebuild).
@@ -474,6 +496,7 @@ services:
   # log.jsonl im Charts-Ordner) - vertrauenswuerdig, keine mtime-Heuristik.
   # Manuell jederzeit ausloesbar: docker exec charts-digest python -m app.main --now
   charts-digest:
+    <<: *state-writer
     build: ./charts-digest
     image: charts-digest:latest
     container_name: charts-digest
@@ -491,7 +514,7 @@ services:
       - STATUS_DIR=/charts/.charts-status
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_DIGEST:-}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_DIGEST:-magic}
       - PUSHOVER_ENABLED=${PUSHOVER_DIGEST_ENABLED:-1}
       - PUSHOVER_DEVICES_TTL=${PUSHOVER_DEVICES_TTL:-3600}
@@ -499,8 +522,9 @@ services:
       - CHARTS_LANG=${CHARTS_LANG:-}
       - TZ=${TZ:-Europe/Zurich}
     volumes:
-      # Nur der Charts-Ordner (Import-Log + Status). Kein Music-Mount noetig.
-      - ${MUSIC_ROOT:-/volume2/music}/Charts:/charts
+      # Gemeinsamer State (Import-Log + Status). Kein Music-Mount noetig.
+      - ./state:/charts
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
       # Zentrale Sprachdateien (en/de/fr), geteilt ueber ALLE Dienste wie die
       # .env. Read-only nach /lang gemountet; der i18n-Loader liest sie dort.
       - ./lang:/lang:ro
@@ -512,6 +536,7 @@ services:
   # FLASHBACK-FM-Dekaden-Channels (GraphQL, oeffentlich) und laesst die
   # gemeinsame Library mitwachsen. Dekaden-Anzeige via Navidrome Smart Playlists.
   charts-flashback:
+    <<: *state-writer
     build: ./charts-flashback
     image: charts-flashback:latest
     container_name: charts-flashback
@@ -550,7 +575,7 @@ services:
       - STATUS_DIR=/charts/.charts-status
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_FLASHBACK:-}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_FLASHBACK:-falling}
       - PUSHOVER_ENABLED=${PUSHOVER_FLASHBACK_ENABLED:-1}
       - PUSHOVER_DEVICES_TTL=${PUSHOVER_DEVICES_TTL:-3600}
@@ -559,7 +584,8 @@ services:
       - TZ=${TZ:-Europe/Zurich}
     volumes:
       - ${MUSIC_ROOT:-/volume2/music}/Music:/music/Music:ro
-      - ${MUSIC_ROOT:-/volume2/music}/Charts:/charts
+      - ./state:/charts
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
       # Zentrale Sprachdateien (en/de/fr), geteilt ueber ALLE Dienste wie die
       # .env. Read-only nach /lang gemountet; der i18n-Loader liest sie dort.
       - ./lang:/lang:ro
@@ -568,6 +594,7 @@ services:
 
   # ── charts-upgrade ─ Low-Bitrate-Songs durch bessere ersetzen ────────────
   charts-upgrade:
+    <<: *state-writer
     build: ./charts-upgrade
     image: charts-upgrade:latest
     container_name: charts-upgrade
@@ -606,7 +633,7 @@ services:
       - SOURCE_LABEL=${UPGRADE_SOURCE_LABEL:-upgrade}
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_UPGRADE:-}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_UPGRADE:-cosmic}
       - PUSHOVER_ENABLED=${PUSHOVER_UPGRADE_ENABLED:-1}
       - PUSHOVER_DEVICES_TTL=${PUSHOVER_DEVICES_TTL:-3600}
@@ -615,7 +642,8 @@ services:
       - TZ=${TZ:-Europe/Zurich}
     volumes:
       - ${MUSIC_ROOT:-/volume2/music}/Music:/music/Music:ro
-      - ${MUSIC_ROOT:-/volume2/music}/Charts:/charts
+      - ./state:/charts
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
       # Zentrale Sprachdateien (en/de/fr), geteilt ueber ALLE Dienste wie die
       # .env. Read-only nach /lang gemountet; der i18n-Loader liest sie dort.
       - ./lang:/lang:ro
@@ -624,6 +652,8 @@ services:
 
   # ── charts-songrequest ─ Web-UI zum manuellen Anfordern ──────────────────
   charts-songrequest:
+    <<: *state-writer
+    command: ["python", "-u", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "5056"]
     build: ./charts-songrequest
     image: charts-songrequest:latest
     container_name: charts-songrequest
@@ -649,6 +679,7 @@ services:
       # wird. Default 900 (15 min) - ein normaler Song liegt klar darunter.
       - YOUTUBE_MAX_DURATION_SECONDS=${YOUTUBE_MAX_DURATION_SECONDS:-900}
       - MUSIC_DIR=/music/Music
+      - DOWNLOADS_DIR=/downloads
       # Fest auf den /charts-Mount dieses Dienstes (siehe charts-download).
       - MANIFEST_FILE=/charts/.charts-manifest.json
       - STATUS_DIR=/charts/.charts-status
@@ -658,7 +689,7 @@ services:
       - SESSION_SECRET=${SESSION_SECRET:-}
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_SONGREQUEST:-}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_SONGREQUEST:-magic}
       - PUSHOVER_DEVICES_TTL=${PUSHOVER_DEVICES_TTL:-3600}
       # Pushover-Geraet pro User (user1:Geraet1,user2:Geraet2). Matcht auf den
@@ -672,11 +703,9 @@ services:
     ports:
       - "${SONGREQUEST_PORT:-5056}:5056"
     volumes:
-      # /charts ist bewusst SCHREIBBAR (nicht :ro): songrequest legt hier nicht
-      # nur Manifest/Blocklist/Status ab, sondern droppt auch manuell
-      # hochgeladene MP3s in denselben Ordner, den charts-import als
-      # DOWNLOADS_DIR (/music/Charts) scannt.
-      - ${MUSIC_ROOT:-/volume2/music}/Charts:/charts
+      - ./state:/charts
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
+      - ${MUSIC_ROOT:-/volume2/music}/Charts:/downloads
       - ${MUSIC_ROOT:-/volume2/music}/Music:/music/Music:ro
       # Zentrale Sprachdateien (en/de/fr), geteilt ueber ALLE Dienste wie die
       # .env. Read-only nach /lang gemountet; der i18n-Loader liest sie dort.
@@ -690,6 +719,8 @@ services:
   # Schleife haengt oder unerwartet stoppt (und wenn er sich erholt). Braucht
   # nur den Docker-Socket (read-only) - kein eigenes Image/Build.
   charts-watchdog:
+    <<: *state-reader
+    command: ["/bin/sh", "/watch.sh"]
     image: docker:28-cli
     container_name: charts-watchdog
     restart: unless-stopped
@@ -698,7 +729,8 @@ services:
     # den charts-docker-proxy (DOCKER_HOST). Der Watchdog liest nur Zustaende.
     user: "${PUID:-1027}:${PGID:-100}"
     depends_on:
-      - charts-docker-proxy
+      charts-docker-proxy:
+        condition: service_started
     environment:
       - DOCKER_HOST=tcp://charts-docker-proxy:2375
       - WATCH_CONTAINERS=${WATCH_CONTAINERS:-slskd charts-sync charts-hitparade charts-flashback charts-energy charts-download charts-import charts-recommend charts-upgrade charts-songrequest charts-digest charts-watchdog charts-dashboard charts-config}
@@ -710,7 +742,7 @@ services:
       - WATCH_COOLDOWN_SECONDS=${WATCH_COOLDOWN_SECONDS:-1800}
       - PUSHOVER_TOKEN=${PUSHOVER_TOKEN:-}
       - PUSHOVER_USER=${PUSHOVER_USER:-}
-      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE:-}
+      - PUSHOVER_DEVICE=${PUSHOVER_DEVICE_WATCHDOG:-}
       - PUSHOVER_SOUND=${PUSHOVER_SOUND_WATCHDOG:-siren}
       - PUSHOVER_ENABLED=${PUSHOVER_WATCHDOG_ENABLED:-1}
       - PUSHOVER_DEVICES_TTL=${PUSHOVER_DEVICES_TTL:-3600}
@@ -741,11 +773,11 @@ services:
       - ./charts-watchdog/watch.sh:/watch.sh:ro
       # Status-Dir der Dienste read-only (dieselbe Host-Quelle wie Dashboard/
       # charts-energy) fuer die Status-Error-Machine oben.
-      - ${MUSIC_ROOT:-/volume2/music}/Charts/.charts-status:/charts/.charts-status:ro
+      - ./state:/charts:ro
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
       # Zentrale Sprachdateien (en/de/fr), geteilt ueber ALLE Dienste wie die
       # .env. Read-only nach /lang gemountet; t() liest sie dort.
       - ./lang:/lang:ro
-    entrypoint: ["/bin/sh", "/watch.sh"]
     # KEIN env_file: das docker:cli-Image braucht nur die paar Variablen oben;
     # ein env_file mit MUSIC_ROOT etc. wuerde hier nur unnoetig Werte einziehen.
 
@@ -756,6 +788,8 @@ services:
   # Passwortgeschuetzt (eigener Login). Liest Container-Zustaende NUR read-only
   # ueber den charts-docker-proxy (kein eigener Socket-Mount, kein root).
   charts-dashboard:
+    <<: *state-reader
+    command: ["python", "-u", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "5057"]
     build: ./charts-dashboard
     image: charts-dashboard:latest
     container_name: charts-dashboard
@@ -765,11 +799,13 @@ services:
     # automatisch - kein Socket-Mount noetig.
     user: "${PUID:-1027}:${PGID:-100}"
     depends_on:
-      - charts-docker-proxy
+      charts-docker-proxy:
+        condition: service_started
     environment:
       - DOCKER_HOST=tcp://charts-docker-proxy:2375
       - STATUS_DIR=/charts/.charts-status
       - CHARTS_DIR=/charts
+      - DOWNLOADS_DIR=/downloads
       - MUSIC_DIR=/music/Music
       - WATCH_CONTAINERS=${WATCH_CONTAINERS:-slskd charts-sync charts-hitparade charts-flashback charts-energy charts-download charts-import charts-recommend charts-upgrade charts-songrequest charts-digest charts-watchdog charts-dashboard charts-config}
       - SLSKD_HOST=${SLSKD_HOST:-http://slskd:5030}
@@ -807,7 +843,9 @@ services:
     ports:
       - "${DASHBOARD_PORT:-5057}:5057"
     volumes:
-      - ${MUSIC_ROOT:-/volume2/music}/Charts:/charts:ro
+      - ./state:/charts:ro
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
+      - ${MUSIC_ROOT:-/volume2/music}/Charts:/downloads:ro
       - ${MUSIC_ROOT:-/volume2/music}/Music:/music/Music:ro
       # Zentrale Sprachdateien (en/de/fr), geteilt ueber ALLE Dienste wie die
       # .env. Read-only nach /lang gemountet; der i18n-Loader liest sie dort.
@@ -820,6 +858,8 @@ services:
   # Künstler-Verzeichnis schreibt die lokale Mundart-Auswahl atomar unter
   # /charts; charts-sync liest dieselben Dateien. Kein Docker-Zugriff.
   charts-config:
+    <<: *state-writer
+    command: ["python", "-u", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "5058"]
     build: ./charts-config
     image: charts-config:latest
     container_name: charts-config
@@ -828,6 +868,9 @@ services:
     environment:
       - STATUS_DIR=/charts/.charts-status
       - ARTIST_DATA_DIR=/charts
+      - MISSING_FILES=${MISSING_FILES:-/charts/missing.txt}
+      - DOWNLOAD_STATE_FILE=${DOWNLOAD_STATE_FILE:-/charts/.charts-download-state.json}
+      - EXCLUDE_ARTISTS=${EXCLUDE_ARTISTS:-}
       # Advisory on/off flag (web UI has no run-loop; authoritative off-switch
       # is not starting the container). Kept for parity with ENERGY_ENABLED etc.
       - CONFIG_ENABLED=${CONFIG_ENABLED:-true}
@@ -853,6 +896,7 @@ services:
       # and the search-index/cover limits. No TAGEDITOR_ENABLED flag - the real
       # off-switch is simply not mounting /music/Music.
       - MUSIC_DIR=/music/Music
+      - DOWNLOADS_DIR=/downloads
       - MANIFEST_FILE=/charts/.charts-manifest.json
       - PRESERVE_MTIME=${PRESERVE_MTIME:-1}
       - TAGEDITOR_INDEX_TTL=${TAGEDITOR_INDEX_TTL:-300}
@@ -870,9 +914,10 @@ services:
     ports:
       - "${CONFIG_PORT:-5058}:5058"
     volumes:
-      # Status, Manifest/Quelldateien, Tag-Editor und persistente
-      # Künstler-Auswahl/Inventar liegen im Charts-Ordner; deshalb read-write.
-      - ${MUSIC_ROOT:-/volume2/music}/Charts:/charts
+      # State und Download-Quelldateien sind getrennt und beide beschreibbar.
+      - ./state:/charts
+      - ./scripts/state_guard.sh:/state-guard.sh:ro
+      - ${MUSIC_ROOT:-/volume2/music}/Charts:/downloads
       # Zentrale Sprachdateien (en/de/fr), geteilt wie die .env.
       - ./lang:/lang:ro
       # Musik-Library read-write fuer den manuellen Tag-Editor (In-place-Edits).

@@ -6,6 +6,10 @@ Cleans up the **existing stock** of the Navidrome library in terms of quality.
 Finds low-quality songs and fetches a genuinely better version — but replaces
 **only** when the new file is provably better.
 
+Upgrade searches also wait for persisted slskd results. Unconfirmed completion
+reports an error and preserves the search record:
+[search finalization and diagnostics](../slskd/README.en.md#search-finalization-and-diagnostics).
+
 Two kinds of "bad" are detected:
 
 1. **Low bitrate** – the file is honestly below `BAD_BITRATE` (e.g. an old
@@ -109,13 +113,13 @@ cp .env.example .env
 # set at least SLSKD_API_KEY. Pushover optional.
 ```
 
-For `PUSHOVER_DEVICE`, multiple devices are possible, comma-separated (e.g.
+For `PUSHOVER_DEVICE_UPGRADE` in the central `.env`, multiple devices are possible, comma-separated (e.g.
 `iPhone-Max,Tablet-Anna`) — one message is sent per device. All devices
-belong to the same Pushover account. Empty field = delivery to all devices of
-the account. Invalid/disabled device names are stripped before sending —
+belong to the same Pushover account. Empty field = no notification, without a
+global fallback. Invalid/disabled device names are stripped before sending —
 otherwise Pushover delivers an unknown name to **all** devices instead (double
 push). The device list used for this is cached for `PUSHOVER_DEVICES_TTL`
-seconds (default `3600`).
+seconds (default `3600`). Failed validation prevents delivery.
 
 `PUSHOVER_SOUND` controls the notification sound of this service (code default
 `cosmic`). Valid Pushover sounds: `pushover, magic, cosmic, intermission,
@@ -188,7 +192,7 @@ is noticeable. Therefore:
 | Host path | Purpose |
 |-----------|---------|
 | `/volume2/music/Music` | Navidrome library (scanned read-only) |
-| `/volume2/music/Charts` | shared folder: state, manifest, slskd downloads |
+| `charts-stack/state` | shared state and manifest |
 | `/volume2/music/Music/.charts-trash/` | trash of replaced versions (charts-import, reversible) |
 
 ## Operation
@@ -207,8 +211,13 @@ sudo docker compose down
 ## Pushover message layout
 
 When metadata is missing, upgrade also reports per-field counts and unreadable
-tags from the last dated import-backfill snapshot. The full list and manual
+tags from the last dated import-backfill snapshot under the title
+`⬆️ charts-upgrade` and the heading `🏷️ Missing metadata`. The full list and manual
 editing are in the charts-config tag editor. Counts cover matching manifest
 MP3s and may become stale until the next backfill.
+Year, album, track number and unreadable tags each have their own line. The
+snapshot uses the service's local timezone, with its zone label and no ISO
+fractional seconds. The message explicitly explains manual correction in
+charts-config → Tag Editor; it does not modify files automatically.
 
 Each song is an atomic three-line entry (song, reason, blank line) and is never split; the 15-entry cap keeps its own note. The text always fits Pushover's 1024-character limit (measured the way Pushover receives it, HTML-escaped). If the list is too long, it is cut only between whole entries and closes with one explicit "… and N more" line; the header and the overview line are never cut.

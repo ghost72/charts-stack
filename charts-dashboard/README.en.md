@@ -13,6 +13,22 @@ Monitoring service of the `charts-*` family, together with
 
 ## Layout
 
+Tiles remain fully opaque when grey or expanded. Inputs and login use the
+dark theme with visible keyboard focus.
+
+For an enabled Hitparade source with an old `idle` run status, the dashboard
+also considers the current HTTP probe: red when unreachable, yellow when
+reachable but a new run is still pending. Disabled remains grey; container
+failures take precedence. The previous run status, message and timestamp are
+not rewritten. The probe is cached for 120 seconds by default, independently
+of the weekly run. It checks the general chart page, not publication of the
+specific dated edition.
+
+Hitparade failure messages omit source and HTTP-documentation URLs in the tile.
+Chart, edition date and HTTP code or timeout remain visible; full diagnostic
+messages stay unchanged in status data and logs. Long words wrap inside
+expanded details.
+
 The services are shown as a **data flow** – at a glance you see what flows
 where, what runs automatically and what is started manually. **slskd** sits at
 the centre as the hub every download passes through.
@@ -76,8 +92,12 @@ default arrangement.
     their live check is disabled. An additional reason such as "no API key"
     appears at most once. Unconfigured connections are not probed; slskd also
     hides connection/download counters. Public services requiring no credentials
-    (Deezer, ListenBrainz, iTunes) retain their live status. Existing warning
-    colours for metadata-only helpers remain unchanged.
+    (Deezer, ListenBrainz, iTunes) retain their live status. Failed MusicBrainz
+    and iTunes checks are red too; their optional role does not change the
+    connectivity colour. Yellow is reserved for reachable but throttled iTunes
+    responses. An external-check timeout does not prove a container stopped.
+    ListenBrainz accepts the expected HTTP 400 from token validation without a
+    token; HTTP 503/other failed responses no longer produce a false green.
     Transport failures show status and diagnosis separately, for example
     "not reachable" and "Error: ReadTimeout", without repeating the status text.
 
@@ -134,7 +154,7 @@ in the monitoring zone so you can see at a glance whether that service is up.
   the service must complete another successful run to update its stored run
   status and allow the corresponding watchdog all-clear.
 - **Run stats:** each charts service writes a small JSON file to
-  `Charts/.charts-status/<service>.json` at the end of a run. The dashboard only
+  `state/.charts-status/<service>.json` at the end of a run. The dashboard only
   reads these files – no log parsing, no runtime coupling to the services.
 
 ## Login

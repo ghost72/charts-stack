@@ -3,7 +3,7 @@
 # charts-digest
 
 Sends a daily **Pushover summary** of the songs sorted into the library in the
-last 24 h – grouped by source (current charts, Swiss Mundart, FLASHBACK FM,
+last 24 h – grouped by source (current charts, Swiss Music, FLASHBACK FM,
 Energy, manually requested …).
 
 A pure notification/report service of the `charts-*` family (like
@@ -22,7 +22,7 @@ charts-digest  ──reads log, filters to 24 h, groups────────�
 ```
 
 1. `charts-import` writes one line to the import log
-   (`.charts-imported-log.jsonl` in the Charts folder) for **every** sorted-in
+   (`.charts-imported-log.jsonl` in the state folder) for **every** sorted-in
    song: `{ts, source, artist, title}`.
 2. `charts-digest` waits until the target time (default **09:00**), reads the
    log, filters to the look-back window (default **24 h** = yesterday) and
@@ -47,6 +47,15 @@ docker exec charts-digest python -m app.main --now
 ```
 
 ## Pushover message layout
+
+Download, import and digest use identical readable origin labels, such as
+**FLASHBACK FM + Weihnachten-Pop**. This means both lists requested the same
+song, not that the playlists were merged. Supplied Energy channel labels are
+preserved; a song from several channels appears once with every name. Legacy
+records without channel origins remain **Energy**. The heading counts **origin
+groups**, not independent providers; combined sources form a separate group.
+Stored source records are not rewritten and completed playlist membership is
+not claimed.
 
 When present, the source overview is separated from the period and count by a
 blank line.
@@ -77,7 +86,7 @@ The first lines of the message are an **overview** with every source and its son
 | `DIGEST_LOG_RETENTION_DAYS` | `7` | Import-log entries older than this many days are dropped on each run. |
 | `DIGEST_RUN_ON_START` | `0` | Send a summary immediately on container start (for testing only). |
 | `PUSHOVER_TOKEN` / `PUSHOVER_USER` | – | Pushover access (without it the service stays silent, log only). |
-| `PUSHOVER_DEVICE` | – | Optional target device (comma-separated allowed). |
+| `PUSHOVER_DEVICE_DIGEST` | – | Central `.env` device recipients, comma-separated. Empty = no notification. No global fallback; device validation must succeed. |
 | `PUSHOVER_SOUND` | `magic` | Notification sound for the daily summary. Valid Pushover sounds: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= silent), `vibrate`. Empty = account default. Overridable via `PUSHOVER_SOUND_DIGEST` in `compose.yml`. |
 
 > **Setting up Pushover (optional).** Notifications are entirely optional —
@@ -108,7 +117,7 @@ Reuses the same copied building blocks as the sibling services
 
 | Host path | Purpose |
 |-----------|---------|
-| `/volume2/music/Charts` | Import log (`.charts-imported-log.jsonl`) + status (`.charts-status/`) |
+| `charts-stack/state` | Import log (`.charts-imported-log.jsonl`) + status (`.charts-status/`) |
 
 **No** music folder is mounted – the service only reads the log.
 

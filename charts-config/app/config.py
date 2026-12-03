@@ -117,13 +117,10 @@ SESSION_SECRET = os.environ.get("SESSION_SECRET", "").strip()
 # TAGEDITOR_ENABLED flag).
 MUSIC_DIR = os.environ.get("MUSIC_DIR", "/music/Music")
 
-# charts-config-side path for the SAME physical manifest file charts-import keys
-# under DOWNLOADS_DIR/.charts-manifest.json: charts-config mounts the Charts dir
-# at /charts, so this literal resolves to the same host file as charts-import's
-# DOWNLOADS_DIR default (/volume2/music/Charts/.charts-manifest.json). It is a
-# different literal from charts-import's config only because the mount point
-# differs, not a mismatch.
+# The manifest is shared with import/download. DOWNLOADS_DIR may be separate;
+# if unset, retain the legacy layout alongside the manifest.
 MANIFEST_FILE = os.environ.get("MANIFEST_FILE", "/charts/.charts-manifest.json")
+DOWNLOADS_DIR = os.environ.get("DOWNLOADS_DIR", "")
 
 # Gates tags.preserve_mtime; default on (the hard mtime invariant). Parsed with
 # the repo's boolean-env idiom (same as CONFIG_ENABLED / CONFIG_DONATE above) so

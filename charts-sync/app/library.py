@@ -135,8 +135,17 @@ def _read_tags(path: str) -> tuple[str, str, str, str, list[str], bool]:
     Read artist/title/album/AlbumArtist from the file tags.
     Empty strings when not readable.
     """
+    from mutagen.easyid3 import EasyID3
+    from mutagen.mp3 import HeaderNotFoundError
+
     try:
-        audio = MutagenFile(path, easy=True)
+        try:
+            audio = MutagenFile(path, easy=True)
+        except HeaderNotFoundError:
+            if os.path.splitext(path)[1].lower() != ".mp3":
+                raise
+            audio = EasyID3(path)
+            logger.info("Read ID3 metadata without MPEG header scan: %s", path)
         if audio is None:
             logger.warning("Could not read audio metadata: %s", path)
             return "", "", "", "", [], True
@@ -166,14 +175,22 @@ def _read_tags(path: str) -> tuple[str, str, str, str, list[str], bool]:
             value = getattr(value, "value", value)
             if not isinstance(value, str):
                 raise TypeError("Invalid genre tag value")
-            for genre in value.split(";"):
+            for genre in re.split(r"[;,]", value):
                 genre = unicodedata.normalize("NFC", genre).strip()
                 if not genre:
                     continue
-                if len(genre) > 160 or any(ord(char) < 32 for char in genre):
-                    raise ValueError("Invalid genre tag")
-                key = " ".join(unicodedata.normalize("NFKC", genre).casefold().split())
-                genres.setdefault(key, genre)
+                candidates = [genre]
+                if "/" in genre:
+                    # Keep short compound names as well as their components.
+                    candidates = ([genre] if len(genre) <= 160 else []) + genre.split("/")
+                for candidate in candidates:
+                    candidate = candidate.strip()
+                    if not candidate:
+                        continue
+                    if len(candidate) > 160 or any(ord(char) < 32 for char in candidate):
+                        raise ValueError("Invalid genre tag")
+                    key = " ".join(unicodedata.normalize("NFKC", candidate).casefold().split())
+                    genres.setdefault(key, candidate)
         return *metadata, list(genres.values()), False
     except (ValueError, TypeError, AttributeError, KeyError, IndexError, UnicodeError) as error:
         logger.warning("Could not read genre metadata %s: %s", path, error.__class__.__name__)

@@ -22,16 +22,19 @@ import logging
 import os
 import time
 
-from . import config
+from . import config, quarantine
 from .i18n import t
 
 logger = logging.getLogger(__name__)
 
 
-def _iter_files_with_mtime(root: str) -> list[tuple[str, float]]:
+def _iter_files_with_mtime(root: str, *, exclude: str | None = None) -> list[tuple[str, float]]:
     """Returns all files under root as (path, mtime), incl. subfolders."""
     result: list[tuple[str, float]] = []
-    for dirpath, _dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in os.walk(root):
+        if exclude:
+            dirnames[:] = [name for name in dirnames
+                           if os.path.abspath(os.path.join(dirpath, name)) != os.path.abspath(exclude)]
         for name in filenames:
             path = os.path.join(dirpath, name)
             try:
@@ -122,10 +125,7 @@ def cleanup_downloads() -> list[str]:
     # folder - even when KEEP_LATEST=all.
     cleanup_trash(config.TRASH_RETENTION_DAYS)
 
-    # Clean the quarantine (_rejected) independently. Rejected files are NOT
-    # covered by the KEEP_LATEST cleanup (the _rejected folder is exempt), so
-    # they would otherwise accumulate unbounded. The song is reloaded
-    # better/anew anyway - the quarantine is only a short-lived buffer.
+    # Quarantine cleanup is independent of the shared-download retention.
     cleanup_rejected(config.REJECTED_RETENTION_DAYS)
 
     if not os.path.isdir(config.DOWNLOADS_DIR):
@@ -160,8 +160,10 @@ def cleanup_trash(days: int) -> int:
         return 0
 
     cutoff = time.time() - days * 86400
+    quarantine_removed = quarantine.cleanup_trash(days)
     removed = 0
-    for path, mtime in _iter_files_with_mtime(trash_root):
+    quarantine_trash = os.path.join(trash_root, "quarantine")
+    for path, mtime in _iter_files_with_mtime(trash_root, exclude=quarantine_trash):
         if mtime < cutoff:
             try:
                 os.remove(path)
@@ -171,37 +173,9 @@ def cleanup_trash(days: int) -> int:
     if removed:
         logger.info(t("import.cleanup.trash_cleaned", count=removed, days=days))
     _remove_empty_dirs(trash_root)
-    return removed
+    return removed + quarantine_removed
 
 
 def cleanup_rejected(days: int) -> int:
-    """
-    Deletes files in the quarantine (REJECTED_DIR) older than 'days' days and
-    cleans up the folder when it becomes empty.
-
-    Rejected files (too short, remix, fake bitrate ...) are moved here by the
-    gatekeeper and otherwise NEVER deleted - the _rejected folder is exempt from
-    the KEEP_LATEST cleanup. Without this cleanup the quarantine grows unbounded
-    (a disk-space eater). The affected song is reloaded better/anew anyway; the
-    sorted-out file is not needed. days <= 0 -> disabled. Returns: number of
-    deleted files.
-    """
-    if days <= 0:
-        return 0
-    rejected_root = config.REJECTED_DIR
-    if not os.path.isdir(rejected_root):
-        return 0
-
-    cutoff = time.time() - days * 86400
-    removed = 0
-    for path, mtime in _iter_files_with_mtime(rejected_root):
-        if mtime < cutoff:
-            try:
-                os.remove(path)
-                removed += 1
-            except OSError as e:
-                logger.error(t("import.cleanup.quarantine_delete_failed", path=path, error=e))
-    if removed:
-        logger.info(t("import.cleanup.quarantine_cleaned", count=removed, days=days))
-    _remove_empty_dirs(rejected_root)
-    return removed
+    """Move confirmed replacements or expired quarantine audio to the trash."""
+    return quarantine.cleanup_rejected(days)

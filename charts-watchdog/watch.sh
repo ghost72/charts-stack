@@ -244,7 +244,7 @@ _post() {
 # -> a dead name in the list produces a double push for every recipient. So we
 # filter against this list before sending.
 # Echo: "ok" if a valid list is available (cache fresh OR freshly fetched +
-# parsed), otherwise "fail" (FAIL-OPEN: the caller then does NOT filter).
+# parsed), otherwise "fail" (the caller suppresses delivery).
 # set -eu-safe: every step with `|| true`, no abort. The validate call consumes
 # NO message budget and does not disturb the rest of the monitoring (own marker
 # files, no touching of the .alarm/.bad/.good states).
@@ -267,22 +267,15 @@ _valid_pushover_devices() {
     "https://api.pushover.net/1/users/validate.json" 2>"$_vf" || true)"
   _code="$(awk 'tolower($0) ~ /^ *http\// {c=$2} END {print c}' "$_vf" 2>/dev/null || true)"
   rm -f "$_vf" 2>/dev/null || true
-  # Missing CA bundle: retry once without certificate verification (as in _post).
-  if [ -z "$_code" ] || [ "$_code" != "200" ]; then
-    _vf="/tmp/wd/.pov-dev.hdr.$$"
-    _out="$(wget -q -S -O - --timeout=8 --no-check-certificate \
-      --post-data "token=${PUSHOVER_TOKEN}&user=${PUSHOVER_USER}" \
-      "https://api.pushover.net/1/users/validate.json" 2>"$_vf" || true)"
-    _code="$(awk 'tolower($0) ~ /^ *http\// {c=$2} END {print c}' "$_vf" 2>/dev/null || true)"
-    rm -f "$_vf" 2>/dev/null || true
-  fi
   [ "$_code" = "200" ] || { echo fail; return 0; }
+  printf '%s' "$_out" | grep -Eq '"status"[[:space:]]*:[[:space:]]*1([[:space:]]*[,}])' ||
+    { echo fail; return 0; }
   # Parse the JSON field "devices":[ "A","B",... ] without jq: cut out the part
   # between "devices":[ and the first ], then extract the quoted names line by
   # line.
   _arr="$(printf '%s' "$_out" | tr -d '\n' \
     | sed -n 's/.*"devices"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p' 2>/dev/null || true)"
-  # No devices field found -> not cleanly parsable -> fail-open.
+  # No devices field found -> not cleanly parsable -> suppress delivery.
   case "$_out" in *'"devices"'*) : ;; *) echo fail; return 0 ;; esac
   _names="$(printf '%s' "$_arr" | grep -o '"[^"]*"' 2>/dev/null | tr -d '"' || true)"
   # Store the list (even empty) + timestamp. An empty but cleanly parsed list
@@ -311,39 +304,42 @@ notify() {
   # PUSHOVER_DEVICE may be a comma-separated list. The Pushover API accepts only
   # ONE device name per request in the device field, so one POST per device.
   # All devices belong to the same Pushover account.
-  # Empty => one request without a device field => all devices of the account.
-  if [ -z "$PUSHOVER_DEVICE" ]; then
-    _post "${_base}${_tail}" "$1" "$2"
+  if [ -z "$(printf '%s' "$PUSHOVER_DEVICE" | tr -d '[:space:],')" ]; then
+    log "$(t watchdog.pushover.devices_empty "$1")"
     return 0
   fi
 
-  # Fetch the valid device list (cached). Only filter if it is available
-  # (FAIL-OPEN: on "fail" send to all requested devices as before).
+  # A failed validation must never trigger a broadcast.
   _devok="$(_valid_pushover_devices || true)"
+  if [ "$_devok" != "ok" ]; then
+    log "$(t watchdog.pushover.devices_validation_failed "$1")"
+    return 0
+  fi
   _devf="/tmp/wd/.pushover-devices"
   _sent=0
   _dropped=""
-  _OLDIFS="$IFS"
-  IFS=,
-  for _dev in $PUSHOVER_DEVICE; do
-    IFS="$_OLDIFS"
-    [ -n "$_dev" ] || { IFS=,; continue; }
+  _seen="
+"
+  while IFS= read -r _dev; do
+    _dev="$(printf '%s' "$_dev" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    [ -n "$_dev" ] || continue
+    if printf '%s' "$_seen" | grep -qxF "$_dev"; then
+      continue
+    fi
+    _seen="${_seen}${_dev}
+"
     if [ "$_devok" = "ok" ]; then
       # Exact line match against the valid list.
       if grep -qxF "$_dev" "$_devf" 2>/dev/null; then
-        _post "${_base}&device=${_dev}${_tail}" "$1" "$2"
+        _post "${_base}&device=$(enc "$_dev")${_tail}" "$1" "$2"
         _sent=$((_sent + 1))
       else
         _dropped="${_dropped:+$_dropped, }$_dev"
       fi
-    else
-      # List not retrievable -> send unfiltered (fail-open).
-      _post "${_base}&device=${_dev}${_tail}" "$1" "$2"
-      _sent=$((_sent + 1))
     fi
-    IFS=,
-  done
-  IFS="$_OLDIFS"
+  done <<EOF
+$(printf '%s' "$PUSHOVER_DEVICE" | tr ',' '\n')
+EOF
   [ -n "$_dropped" ] && log "$(t watchdog.pushover.devices_skipped "$_dropped")"
   # Filtering happened AND no valid device remained: do NOT send device-less
   # (that would go to everyone) - rather send nothing.

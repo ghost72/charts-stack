@@ -343,7 +343,7 @@ Kompakte Einzeile (`CHARTS=` auf EINER Zeile):
       {"service": "deezer", "type": "playlist", "source": "658561775", "limit": "all", "enabled": true}
     ],
     "name": "mundart.m3u",
-    "title": "Schweizer Mundart 🇨🇭",
+    "title": "Schweizer Musik 🇨🇭",
     "missing": "missing-mundart.txt",
     "exclude_artists": ["Nemo", "Trauffer"]
   }
@@ -354,7 +354,7 @@ Kompakte Einzeile (`CHARTS=` auf EINER Zeile):
 
 <!-- runnable:mundart -->
 ```json
-[{"sources":[{"service":"deezer","type":"playlist","source":"658561775","limit":"all","enabled":true}],"name":"mundart.m3u","title":"Schweizer Mundart 🇨🇭","missing":"missing-mundart.txt","exclude_artists":["Nemo","Trauffer"]}]
+[{"sources":[{"service":"deezer","type":"playlist","source":"658561775","limit":"all","enabled":true}],"name":"mundart.m3u","title":"Schweizer Musik 🇨🇭","missing":"missing-mundart.txt","exclude_artists":["Nemo","Trauffer"]}]
 ```
 
 #### A3 – Country-Fan OHNE ID-Suche (nur Last.fm)
@@ -442,7 +442,7 @@ Playlist gemergt und dedupliziert.
 [
   {
     "name": "mundart.m3u",
-    "title": "Schweizer Mundart 🇨🇭",
+    "title": "Schweizer Musik 🇨🇭",
     "missing": "missing-mundart.txt",
     "sources": [
       {"service": "deezer", "type": "playlist", "source": "14877041603", "limit": "all", "enabled": true},
@@ -461,7 +461,7 @@ Kompakte Einzeile (`CHARTS=` auf EINER Zeile):
 
 <!-- runnable:mundart_artists -->
 ```json
-[{"name":"mundart.m3u","title":"Schweizer Mundart 🇨🇭","missing":"missing-mundart.txt","sources":[{"service":"deezer","type":"playlist","source":"14877041603","limit":"all","enabled":true},{"service":"deezer","type":"artist","source":"16529","limit":50,"enabled":true},{"service":"deezer","type":"artist","source":"449929","limit":50,"enabled":true},{"service":"deezer","type":"artist","source":"71287","limit":50,"enabled":true},{"service":"deezer","type":"artist","source":"187153","limit":50,"enabled":true},{"service":"deezer","type":"artist","source":"4459005","limit":50,"enabled":true},{"service":"deezer","type":"artist","source":"99572","limit":50,"enabled":true}]}]
+[{"name":"mundart.m3u","title":"Schweizer Musik 🇨🇭","missing":"missing-mundart.txt","sources":[{"service":"deezer","type":"playlist","source":"14877041603","limit":"all","enabled":true},{"service":"deezer","type":"artist","source":"16529","limit":50,"enabled":true},{"service":"deezer","type":"artist","source":"449929","limit":50,"enabled":true},{"service":"deezer","type":"artist","source":"71287","limit":50,"enabled":true},{"service":"deezer","type":"artist","source":"187153","limit":50,"enabled":true},{"service":"deezer","type":"artist","source":"4459005","limit":50,"enabled":true},{"service":"deezer","type":"artist","source":"99572","limit":50,"enabled":true}]}]
 ```
 
 ### Rubrik B — Vorlage mit Platzhalter (ID erst holen)

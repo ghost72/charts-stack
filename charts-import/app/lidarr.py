@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 
 def _norm(text: str) -> str:
     """Robust name comparison: accents removed, lowercase, alphanumeric only."""
+    if not isinstance(text, str):
+        raise ValueError("Invalid Lidarr artist name")
     if not text:
         return ""
     text = unicodedata.normalize("NFKD", text.lower())
@@ -44,12 +46,10 @@ def _client() -> httpx.Client:
     )
 
 
-def _find_artist(client: httpx.Client, artist_name: str) -> dict | None:
+def _find_artist(artists: list[dict], artist_name: str) -> dict | None:
     """Searches an artist already present in Lidarr by name comparison."""
-    resp = client.get("/api/v1/artist")
-    resp.raise_for_status()
     target = _norm(artist_name)
-    for a in resp.json():
+    for a in artists:
         if _norm(a.get("artistName", "")) == target:
             return a
     return None
@@ -58,19 +58,20 @@ def _find_artist(client: httpx.Client, artist_name: str) -> dict | None:
 def _lookup_artist(client: httpx.Client, artist_name: str) -> dict | None:
     """
     Resolves an artist via the MusicBrainz search (for new creation).
-    Takes the first hit with an exact (normalized) name match, otherwise the
-    first hit.
+    Accepts only an exact normalized name match; never guesses a joint credit.
     """
     resp = client.get("/api/v1/artist/lookup", params={"term": artist_name})
     resp.raise_for_status()
     results = resp.json()
+    if not isinstance(results, list) or any(not isinstance(row, dict) for row in results):
+        raise ValueError("Invalid Lidarr artist lookup")
     if not results:
         return None
     target = _norm(artist_name)
     for r in results:
         if _norm(r.get("artistName", "")) == target:
             return r
-    return results[0]
+    return None
 
 
 def _unmonitor_albums(client: httpx.Client, artist_id: int) -> int:
@@ -89,15 +90,15 @@ def _unmonitor_albums(client: httpx.Client, artist_id: int) -> int:
 def _set_unmonitored(client: httpx.Client, artist: dict) -> None:
     """Sets an existing artist to unmonitored (artist + albums)."""
     if artist.get("monitored"):
-        artist["monitored"] = False
         # monitorNewItems=none: do not automatically want future releases either.
-        artist["monitorNewItems"] = "none"
-        client.put(f"/api/v1/artist/{artist['id']}", json=artist).raise_for_status()
+        payload = {**artist, "monitored": False, "monitorNewItems": "none"}
+        client.put(f"/api/v1/artist/{artist['id']}", json=payload).raise_for_status()
+        artist.update(payload)
     n = _unmonitor_albums(client, artist["id"])
     logger.info(t("import.lidarr.unmonitored", artist=artist.get("artistName"), albums=n))
 
 
-def _add_unmonitored(client: httpx.Client, artist_name: str) -> bool:
+def _add_unmonitored(client: httpx.Client, artist_name: str, artists: list[dict]) -> bool:
     """
     Creates a new artist in Lidarr, DIRECTLY unmonitored so Lidarr grabs
     nothing. Returns True on success.
@@ -109,6 +110,11 @@ def _add_unmonitored(client: httpx.Client, artist_name: str) -> bool:
     if not found or not found.get("foreignArtistId"):
         logger.info(t("import.lidarr.lookup_failed", artist=artist_name))
         return False
+    existing = next((artist for artist in artists
+                     if artist.get("foreignArtistId") == found["foreignArtistId"]), None)
+    if existing:
+        _set_unmonitored(client, existing)
+        return True
     payload = {
         "artistName": found["artistName"],
         "foreignArtistId": found["foreignArtistId"],
@@ -119,7 +125,12 @@ def _add_unmonitored(client: httpx.Client, artist_name: str) -> bool:
         "monitorNewItems": "none",
         "addOptions": {"monitor": "none", "searchForMissingAlbums": False},
     }
-    client.post("/api/v1/artist", json=payload).raise_for_status()
+    response = client.post("/api/v1/artist", json=payload)
+    response.raise_for_status()
+    created = response.json()
+    if not isinstance(created, dict) or not created.get("id"):
+        raise ValueError("Invalid Lidarr artist creation response")
+    artists.append(created)
     logger.info(t("import.lidarr.added", artist=found["artistName"]))
     return True
 
@@ -143,14 +154,20 @@ def unmonitor_artists(artist_names: list[str]) -> None:
 
     try:
         with _client() as client:
+            response = client.get("/api/v1/artist")
+            response.raise_for_status()
+            artists = response.json()
+            if not isinstance(artists, list) or any(
+                    not isinstance(artist, dict) for artist in artists):
+                raise ValueError("Invalid Lidarr artist inventory")
             for name in unique:
                 try:
-                    artist = _find_artist(client, name)
+                    artist = _find_artist(artists, name)
                     if artist:
                         _set_unmonitored(client, artist)
                     else:
-                        _add_unmonitored(client, name)
-                except Exception as e:
+                        _add_unmonitored(client, name, artists)
+                except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
                     logger.warning(t("import.lidarr.artist_failed", artist=name, error=e))
-    except Exception as e:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
         logger.warning(t("import.lidarr.unreachable", error=e))

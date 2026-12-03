@@ -2,6 +2,13 @@
 
 # charts-hitparade
 
+Global song mappings from [charts-config](../charts-config) take precedence
+on the next playlist match; invalid targets fall back to normal matching.
+
+Set `PUSHOVER_DEVICE_HITPARADE` in the central `.env` to comma-separated account
+device names. Empty means no notification; there is no global fallback.
+Device validation must succeed before delivery.
+
 Fetches the **official Swiss charts** from [hitparade.ch](https://hitparade.ch)
 weekly (Sundays) – the singles Top 100 –, matches them against your library and
 writes a `hitparade.m3u` playlist plus a `missing-hitparade.txt` list that
@@ -14,7 +21,7 @@ same mechanics, just a different source: the official IFPI Switzerland chart.
 
 ## What it does
 
-- **Sunday 18:00** (configurable via `HITPARADE_WEEKDAY`/`HITPARADE_HOUR`):
+- **Sunday 20:00** by default (configurable via `HITPARADE_WEEKDAY`/`HITPARADE_HOUR`):
   fetches the current Top 100 from hitparade.ch.
 - Matches each song against the library (same logic as charts-sync: fuzzy match,
   `IGNORE_COMPILATIONS`).
@@ -48,6 +55,14 @@ recommended (would permanently report an error because 0 songs).
 
 ## Monitoring
 
+With `RUN_ON_START=1`, a Sunday-night startup also requests the dated page for
+the latest Sunday. HTTP 404 may mean that edition has not been published yet;
+this remains a hypothesis until the source is checked later. The previous
+week is not silently substituted as the current edition. A failed startup does
+not consume the scheduled daily slot. The NAS schedule follows its existing
+`.env`, not necessarily the 20:00 default. If the scheduled run also fails,
+inspect its logs and the dated source page.
+
 If hitparade.ch returns **0 songs** (page rebuilt/blocked), the service reports
 `status=error` → the dashboard tile turns red/orange. If hitparade.ch is
 temporarily **unreachable** (5xx/timeout), the run reports `idle` (not a scraper
@@ -59,6 +74,13 @@ A failed run does **not** consume the day's scheduled slot: the weekly run-gate
 is only stamped on a genuine success, so a run that hit a transient fetch error
 (including a `RUN_ON_START` run right after a container restart) is retried at
 the next scheduler check the same day instead of waiting a whole week.
+
+This retry applies on the configured weekday **at or after the configured
+time**. A failed early startup is not fetched again at every check before that
+window. The stored run status changes only through an actual run or cache
+resync; `next_run` is updated independently. The dashboard's HTTP probe is
+separate (default cache 120 seconds): yellow means "source reachable, new run
+pending", not "dated edition imported".
 
 ## Pushover message layout
 

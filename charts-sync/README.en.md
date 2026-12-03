@@ -2,6 +2,10 @@
 
 # charts-sync
 
+Explicit global song mappings from [charts-config](../charts-config) take
+precedence in library matching and enter playlists on the next sync; invalid
+targets fall back to normal matching.
+
 Automatically keeps a **charts playlist** in Navidrome up to date with the
 current chart hits – based on your **already existing** music collection. By
 default it fetches Deezer's **global Top 100** and **Swiss Top 100** and merges
@@ -25,8 +29,8 @@ announcement the key owner needs Pro from 1 December 2026.
 
 `charts-sync` is part of a chain of three services that together fully automate
 the chart workflow. Each runs as its own container with its own interval and
-its own `.env`. They are coupled exclusively through shared folders
-(`/volume2/music/Charts`, `/volume2/music/Music`). The family is rounded out by
+the shared Compose `.env`. They share project state and the music and download
+folders. The family is rounded out by
 [`charts-songrequest`](../charts-songrequest), an optional web UI for
 **manually** requesting individual songs (uses the same pipeline via the
 manifest).
@@ -96,7 +100,8 @@ prompts charts-sync to run within ~1 minute (resync trigger).
 
 | Path | Purpose |
 |------|-------|
-| `/volume2/music/Charts/` | slskd downloads + missing.txt + state files |
+| `/volume2/music/Charts/` | slskd downloads |
+| `charts-stack/state/` | missing lists and shared operational data |
 | `/volume2/music/Music/` | Navidrome library (import target) |
 | `/volume2/music/SeedShare/` | Permanent seed folder (leecher protection) |
 | `/path/to/charts-stack/` | Stack project folder (one `compose.yml` + one central `.env` for all services) |
@@ -148,7 +153,7 @@ Deezer Swiss Mundart ───────────────────�
   Library match     ◄── /volume2/music/Music  (your existing collection)
         │
         ├──► /volume2/music/Music/<name>.m3u          (Navidrome playlist per list)
-        └──► /volume2/music/Charts/missing*.txt       (missing songs per list)
+        └──► charts-stack/state/missing*.txt          (missing songs per list)
 ```
 
 A sync run:
@@ -235,6 +240,13 @@ The heart of the matching. Two responsibilities:
 - **Indexing** (`build_index`): scans `MUSIC_DIR` recursively, reading
   artist/title per file preferably from the tags (`mutagen`), otherwise from the
   path.
+  If only MP3 MPEG-header detection fails, readable ID3 tags are loaded directly
+  without modifying the file, and the recovery path is logged. This is not
+  validation of the complete audio stream. Genre lists are split at commas and
+  semicolons. Slash-separated components are also indexed, while short compound
+  names such as `Pop/Rock` remain available. The 160-character limit applies to
+  individual genres, not an entire list. Invalid individual values remain
+  visible.
 - **Matching** (`Library.find_match`): finds the best library match for a chart
   track via a fuzzy text comparison (details below).
 
@@ -264,6 +276,21 @@ Controls the order in which songs are written into the `.m3u`:
   multiple sources (Deezer + Last.fm) and constantly changes, this is often more
   practical.
 
+In charts-config under **Artists & scenes → Artist mixing**, enable stable
+artist separation individually for scene playlists, local library-genre
+playlists and `mundart.m3u`. It is off by default. Identical main artists are
+separated where possible; repetitions are unavoidable if one artist dominates.
+Order can change when songs or sources change. Names and recognised `feat.` or
+`ft.` credits are compared; other spellings and collaborations may not match.
+
+`charts.m3u`, hit parades and genre playlists sourced from Deezer genre charts or
+external sources retain their order. Mixing for `mundart.m3u` is skipped and
+logged if an active Deezer, Apple or Last.fm source is present: Deezer playlist
+sources may also be ranked. Mixing is allowed only with Energy sources active.
+The option changes no songs, downloads or missing lists and takes effect on the
+next successful run. Energy OWN playlists can also be selected individually;
+see [charts-energy](../charts-energy).
+
 For `newest-first`, charts-sync remembers for each song the date of its **first
 appearance** (`first_seen` per song in the state `.charts-sync-state.json`).
 Known songs keep their date, new ones get the current run's timestamp – so new
@@ -288,11 +315,14 @@ changes. Both new or dropped playlist matches and changes to the list of
 missing songs count as a change. The loop repeats the run at the configured
 interval and catches errors of individual runs/sources so the service keeps
 running permanently. In addition, the loop checks every `RESYNC_CHECK_SECONDS`
-(default 60 s) whether `charts-import` has left a **resync signal**
+(default 60 s) whether an import or first Energy feed has left a **resync signal**
 (`.resync-requested` in `CHARTS_DIR`), and then triggers a run immediately. That
 way freshly downloaded songs land in the playlist almost instantly, without
 having to wait for the regular 12 h interval. The check is only a file-existence
 query (practically free); an actual run only happens when the signal is there.
+The existing request is consumed **before** the run. A new signal created
+during the scan survives for the next pass rather than being deleted afterward.
+Multiple requests before the start are coalesced.
 
 ---
 
@@ -391,10 +421,9 @@ song, followed by a summary like `X von Y Chart-Tracks in Library gefunden`
 Navidrome automatically imports `.m3u` files from the music library as
 playlists. Two things ensure it works:
 
-- **Auto-import active:** in Navidrome, `ND_PLAYLISTSPATH` is set to the library
-  by default, and the Charts folder lies within it. If you have restricted the
-  path, add `Charts` or set `ND_PLAYLISTSPATH` so that `/music/Charts` is
-  covered.
+- **Auto-import active:** `ND_PLAYLISTSPATH` must include the playlist directory.
+  In this Compose stack, playlists are in `MUSIC_ROOT/Music`; the path inside
+  Navidrome depends on its mount.
 - **Scan:** Navidrome detects the playlist on the next library scan. With
   `ND_SCANSCHEDULE` (e.g. `1h`) or a manual "Scan" in the Navidrome UI it
   becomes visible.
@@ -424,6 +453,7 @@ Navidrome imports both formats equally and automatically.
 ## Pushover message layout
 
 Blank lines separate the source overview, its explanation and subsequent status.
+Failed feeds appear on their own line immediately below the affected source.
 
 Below the header an **overview** shows the counts (`🆕 N new · ⬇ N missing`) when both categories exist (one category: omitted, the list header carries the count). They stay visible when the song lists are shortened. The text always fits Pushover's 1024-character limit (measured the way Pushover receives it, HTML-escaped). If the list is too long, it is cut only between whole entries and closes with one explicit "… and N more" line; the header and the overview line are never cut.
 
@@ -480,7 +510,7 @@ deduplicated list. The default is **two** playlists:
       {"type": "playlist", "source": "658561775", "limit": "all"}
     ],
     "name": "mundart.m3u",
-    "title": "Schweizer Mundart 🇨🇭",
+    "title": "Schweizer Musik 🇨🇭",
     "missing": "missing-mundart.txt",
     "exclude_artists": ["Nemo", "Trauffer"]
   }
@@ -532,7 +562,10 @@ Calculation example `charts.m3u` (Global Top 100 + Switzerland complete):
   Switzerland-typical ones, without the global longtail.
 
 `mundart.m3u` contains the tracks from its currently configured Deezer/Energy
-feeds; it is not a complete directory of Swiss Mundart artists. Classics appear
+feeds; its default display title is "Schweizer Musik 🇨🇭". Neither the artists'
+origin nor the songs' language is guaranteed. An existing `title` in `CHARTS`
+or `CHARTS_FILE` remains unchanged and must be edited there to rename it.
+It is not a complete directory of Swiss Mundart artists. Classics appear
 only when they are in an active feed or have been manually added as a Deezer
 artist. Many pure Mundart titles cannot be found via slskd in sufficient quality
 (≥256 kbps) and therefore first land in `missing-mundart.txt`; every run tries
@@ -667,7 +700,7 @@ playlist stays in a future folk or Schlager playlist.
 {
   "sources": [{"type": "playlist", "source": "658561775", "limit": "all"}],
   "name": "mundart.m3u",
-  "title": "Schweizer Mundart 🇨🇭",
+  "title": "Schweizer Musik 🇨🇭",
   "missing": "missing-mundart.txt",
   "exclude_artists": ["Nemo", "Trauffer"]
 }
@@ -731,11 +764,22 @@ scene** option, charts-sync can also render other approved scenes to
 `charts-<scene-name>.m3u`. Those additional feeds do not affect `mundart.m3u` or its
 missing list. Scene playlists contain library matches only. Sync can optionally
 write a separate `.charts-scene-missing.txt` queue for missing Deezer top tracks
-by enabled, manually added artists in opted-in scenes. The scene limit
-(1–100 per artist, initially 50) governs this extra top-track lookup only;
-other feeds may still contribute tracks. Imported tracks appear on the next
-sync. Disabling a scene leaves previously
-generated files in place. The charts-config overview can queue individual files
+by enabled, linked artists in opted-in scenes. By default scenes are opted in
+individually in charts-config, including manually added artists only. Setting
+`CHARTS_SCENE_AUTO_DOWNLOAD_ENABLED=1` in `.env` automatically opts in all
+enabled, linked artists and active scenes while additional scene M3Us
+are enabled. Scenes without an explicit rule use a limit of 50; selected scene
+limits (1–100 per artist) take precedence. Recreate `charts-sync` after changing
+`.env`. The limit governs this extra top-track lookup only; other feeds may
+still contribute tracks. Imported tracks appear on the next
+sync. Disabling the global scene option leaves previously generated files in
+place. Individual personal scenes and genre playlists can instead be paused in
+Config: on the next sync their managed M3U is removed and the missing queue
+rebuilt without them. Until then old queued tracks may still be searched.
+Downloads already handed to slskd, music files, rules and assignments remain.
+Re-enabling recreates the M3U on the next successful sync; personal scenes also
+require the global option. Whether Navidrome removes an already imported
+playlist must be checked locally. The overview can queue individual files
 for permanent deletion: remove its artist assignments and download/genre rule,
 then remove any remaining M3U on the next sync. The temporary request disappears
 after processing, without a permanent block. Other scenes, artist identities
@@ -751,11 +795,18 @@ the run with a logged error. Navidrome may import the renamed M3U as a new playl
 Display titles are the chosen scene names without a fixed prefix. All sources
 are collected before writing the combined scene output. If a feed fails,
 the contents of the possibly already renamed scene M3Us are retained and the scene download queue stays empty.
-**Deezer genre playlists:** charts-config stores official `genre_id`,
-`genre_name` and per-playlist `limit` (1–100, suggested 50) in
-`.charts-artist-selection.json`. `/chart/<genre-id>/tracks` supplies metadata;
-only those titles are matched against the library, without local genre tags
-or Last.fm genre guesses as selection sources. Deezer can supply fewer titles.
+**Genre playlists:** charts-config stores rules in
+`.charts-artist-selection.json`. Existing single-genre rules with `genre_id`,
+`genre_name` and `limit` remain valid; `/chart/<genre-id>/tracks` supplies
+their metadata. New rules can combine Deezer genres, public Deezer playlists and an optional
+Energy Xmas feed (`genre-xmas`), each with its own limit. Duplicate tracks are
+merged; only source tracks are matched against the library, without local genre
+tags or Last.fm genre guesses as selection sources. If any source is unavailable,
+empty, stale or invalid, the existing
+playlist is preserved and that rule creates no new download requests. Config
+and Sync must both be updated before new rules are used. Existing scene and
+single-genre rules are unchanged. See [Energy Xmas setup](../charts-energy/README.en.md#energy-xmas-for-genre-playlists)
+for configuration and troubleshooting.
 Existing library copies use the usual matching/presence helpers; paths are
 deduplicated in chart order into hashless `charts-<name>.m3u` files with
 `#CHARTS-STACK:GENRE-PLAYLIST`.
@@ -801,10 +852,10 @@ Unchanged playlists and removals alone do not send a message.
 | `GENRE_FILTER_SLEEP_MS`| `200`           | Pause between the genre queries (ms), easy on the Last.fm API. |
 | `MUSIC_DIR`            | `/music/Music`  | Navidrome library root. Song paths are written relative to it. |
 | `PLAYLIST_DIR`         | = `MUSIC_DIR`   | Target folder of the `.m3u` playlists (must be scanned by Navidrome). |
-| `CHARTS_DIR`           | `/music/Charts` | Storage of the `missing-*.txt` and the state file. |
+| `CHARTS_DIR`           | `/charts` in Compose; `/music/Charts` standalone | Storage of the `missing-*.txt` and the state file. |
 | `SYNC_INTERVAL_HOURS`  | `12`            | Hours between two runs. |
 | `RUN_ON_START`         | `1`             | Sync immediately on start. |
-| `RESYNC_CHECK_SECONDS` | `60`            | How often it is checked whether charts-import triggered a resync (just a file check, cheap). |
+| `RESYNC_CHECK_SECONDS` | `60`            | Check cadence for import/first Energy feed requests (just a file check, cheap). |
 | `MATCH_THRESHOLD`      | `87`            | Similarity threshold 0–100 (higher = stricter). |
 | `ARTIST_MIN_SCORE`     | `60`            | Minimum similarity of the artist, otherwise no match (prevents wrong title namesakes like "Van Halen - Jump"). |
 | `IGNORE_COMPILATIONS`  | `1`             | Ignore compilation tracks (Various Artists, Bravo Hits, Top 100 …) during matching, so the single version gets re-fetched. `0` = count them in. |
@@ -814,7 +865,7 @@ Unchanged playlists and removals alone do not send a message.
 | `TZ`                   | `Europe/Zurich` | Time zone. |
 | `PUSHOVER_TOKEN`       | *(empty)*       | Optional: Pushover app token. |
 | `PUSHOVER_USER`        | *(empty)*       | Optional: Pushover user key. |
-| `PUSHOVER_DEVICE`      | *(empty)*       | Optional: target device. Multiple devices possible, comma-separated (e.g. `iPhone-Max,Tablet-Anna`) — one message is sent per device. All devices belong to the same Pushover account. Empty field = delivery to all devices of the account. Invalid/disabled device names are stripped before sending — otherwise Pushover delivers an unknown name to **all** devices instead (double push). |
+| `PUSHOVER_DEVICE_SYNC` | *(empty)* | Service recipients in the central `.env`, comma-separated. Empty = no notification; no global fallback. Devices must be successfully validated. Compose passes the list internally as `PUSHOVER_DEVICE`. |
 | `PUSHOVER_SOUND`       | `falling`       | Notification sound for this service. Valid Pushover sounds: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= silent), `vibrate`. Empty = account default (no `sound` field). Overridable per service via `PUSHOVER_SOUND_SYNC` in `compose.yml`. |
 | `PUSHOVER_DEVICES_TTL` | `3600`          | Optional: cache duration (seconds) for the account device list used for filtering. |
 | `NOTIFY_ONLY_ON_CHANGE`| `1`             | Only notify when something has changed: playlist matches **or** the list of missing songs. `0` = after every run. |
@@ -880,17 +931,18 @@ with Global/CH anyway).
 |---------------------------------|-------|
 | `/path/to/charts-stack` | Stack project directory (compose/build, all services). |
 | `/volume2/music/Music`          | Music library + storage of the `.m3u` playlists. |
-| `/volume2/music/Charts`         | Storage of the `missing-*.txt` + state file. |
+| `charts-stack/state`            | Storage of the `missing-*.txt` + state file. |
 
 ### In the container
 
 | Host (NAS)        | Container   | Purpose |
 |-------------------|-------------|-------|
 | `/volume2/music`  | `/music`    | the whole music share (read + write in subfolders). |
+| `charts-stack/state` | `/charts` | shared operational state. |
 
 Concretely: `MUSIC_DIR`/`PLAYLIST_DIR` = `/music/Music`, `CHARTS_DIR` =
-`/music/Charts`. The service reads the library and writes playlists to `Music/`
-and missing lists/state to `Charts/`. It runs as `youruser:users` (PUID 1027 /
+`/charts`. The service reads the library and writes playlists to `Music/`
+and missing lists/state to `state/`. It runs as `youruser:users` (PUID 1027 /
 PGID 100), so the files have the same owner as the music.
 
 ---
@@ -941,9 +993,9 @@ state file (`.charts-sync-state.json`) for change detection.
 ```
 /volume2/music/Music/charts.m3u
 /volume2/music/Music/mundart.m3u
-/volume2/music/Charts/missing.txt
-/volume2/music/Charts/missing-mundart.txt
-/volume2/music/Charts/.charts-sync-state.json
+charts-stack/state/missing.txt
+charts-stack/state/missing-mundart.txt
+charts-stack/state/.charts-sync-state.json
 ```
 
 ### `.m3u` (`charts.m3u`)

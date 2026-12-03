@@ -85,7 +85,7 @@ external-services machines are untouched. It reuses the same debounce/recovery/
 cooldown logic as the containers (a status error is a real problem) but a
 separate **marker namespace** (`st-…`) so it does not collide with the other two
 machines. For it, `compose.yml` mounts the status directory **read-only** into
-the container (`${MUSIC_ROOT}/Charts/.charts-status` → `/charts/.charts-status:ro`)
+the container (`./state` → `/charts:ro`, including `.charts-status/`)
 – the same host source the dashboard and charts-energy use.
 
 - `WATCH_STATUS_ENABLED` (default `1`) toggles the whole status loop on/off
@@ -162,7 +162,7 @@ all-clear:
 | `APPLE_CHARTS_ENABLED` | `0` | Optional Apple chart check using the same outage/recovery logic |
 | `APPLE_CHARTS_COUNTRY` | `ch` | Country code to monitor; match the Apple feed |
 | `PUSHOVER_TOKEN` / `PUSHOVER_USER` | – | without these only logs, no message |
-| `PUSHOVER_DEVICE` | *(empty)* | Optional: target device. Multiple devices possible, comma-separated (e.g. `iPhone-Max,Tablet-Anna`) — one message is sent per device. All devices belong to the same Pushover account. Empty field = delivery to all devices of the account. Invalid/disabled device names are stripped before sending — otherwise Pushover delivers an unknown name to **all** devices instead (double push). |
+| `PUSHOVER_DEVICE_WATCHDOG` | *(empty)* | Alarm recipients in the central `.env`, comma-separated. Empty = no alarms! No global fallback; failed device validation prevents delivery. |
 | `PUSHOVER_SOUND` | `siren` | Notification sound for the watchdog alerts. Valid Pushover sounds: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= silent), `vibrate`. Empty = account default. Overridable via `PUSHOVER_SOUND_WATCHDOG` in `compose.yml`. |
 | `PUSHOVER_DEVICES_TTL` | `3600` | Optional: cache duration (seconds) for the account device list used for filtering. |
 

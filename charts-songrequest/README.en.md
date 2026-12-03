@@ -7,9 +7,18 @@ Small **web UI** for manually requesting individual songs: enter artist + title
 automatically filed into the library. No file moving, no terminal – ideal also
 while on the go (behind the reverse proxy).
 
+Inputs and the native file picker use the dark theme with visible keyboard
+focus. The file-selection button matches the existing purple accent.
+Request, upload and YouTube workflows are unchanged.
+
 Fourth service of the `charts-*` family alongside
 [`charts-sync`](../charts-sync), [`charts-download`](../charts-download) and
 [`charts-import`](../charts-import).
+
+Manual requests use the same safe
+[slskd finalization](../slskd/README.en.md#search-finalization-and-diagnostics).
+Unconfirmed results are not reported as "not found" and active search records
+are not deleted; the request reports an error.
 
 ---
 
@@ -172,12 +181,14 @@ from the `charts-stack` folder.
 | `EXCLUDE_KEYWORDS`  | *(default list)* | only original versions (no remixes/live/lyrics …). `off`/`none` = off. |
 | `REJECT_COMPILATIONS`| `1` | reject samplers/compilations (prefer a real single/album version). |
 | `MANIFEST_FILE`     | `/charts/.charts-manifest.json` | **Must be the same file as for charts-import/-download.** |
+| `DOWNLOADS_DIR`     | `/downloads` in Compose | Destination for manual uploads, separate from shared state. |
 | `MANUAL_SOURCE_LABEL`| `manuell` | label in the charts-import message. |
 | `SONGREQUEST_PORT`  | `5056` | web UI port. |
 | `PUID` / `PGID`     | `1027` / `100` | user/group (youruser:users). |
 | `PUSHOVER_*`        | *(empty)* | Pushover account (token/user). charts-songrequest no longer sends anything itself; the availability message comes from charts-import. |
 | `USER_PUSHOVER_DEVICES` | *(empty)* | Pushover device per user (`user1:device1,user2:device2`), matched against the login name. Only listed users get the availability message on their device. Not listed = no message. |
-| `PUSHOVER_DEVICE`   | *(empty)* | Optional: target device. Multiple devices possible, comma-separated (e.g. `iPhone-Max,Tablet-Anna`) — one message is sent per device. All devices belong to the same Pushover account. Empty field = delivery to all devices of the account. Invalid/disabled device names are stripped before sending — otherwise Pushover delivers an unknown name to **all** devices instead (double push). |
+| `PUSHOVER_DEVICE_SONGREQUEST` | *(empty)* | Allowed devices, comma-separated. `charts-import` sends only to user targets stored in the manifest that also appear in this list. Empty = no availability notification. `USER_PUSHOVER_DEVICES` is still required for user mapping. |
+| `PUSHOVER_SONGREQUEST_ENABLED` | `1` | Switch availability notifications independently of import batch messages. Recreate `charts-import` after changing these two options; user mappings require recreating `charts-songrequest`. |
 | `PUSHOVER_SOUND` | `magic` | Notification sound (code default). **Note:** currently has no effect — charts-songrequest does **not** send any Pushover message itself; the availability message ("🎵 Your song is here!") comes from **charts-import** and uses `PUSHOVER_SOUND_MANUAL` (= `magic`) there. The variable is kept for consistency and only takes effect if songrequest later sends on its own. Valid Pushover sounds: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= silent), `vibrate`. Overridable via `PUSHOVER_SOUND_SONGREQUEST` in `compose.yml`. |
 | `PUSHOVER_DEVICES_TTL` | `3600` | Optional: cache duration (seconds) for the account device list used for filtering. |
 

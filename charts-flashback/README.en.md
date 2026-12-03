@@ -2,6 +2,15 @@
 
 # charts-flashback
 
+Valid global song mappings from [charts-config](../charts-config) count as
+present for new observations. Old missing snapshots are not rewritten;
+charts-download checks mappings there too. Invalid targets fall back to normal
+matching.
+
+Set `PUSHOVER_DEVICE_FLASHBACK` in the central `.env` to comma-separated account
+device names. Empty means no notification; there is no global fallback.
+Device validation must succeed before delivery.
+
 A download-only service that taps the music rotation of **FLASHBACK FM** and
 grows your library from it. It reads the "last played" list of the **live main
 stream** (plays all decades mixed) via the station's public GraphQL API,
@@ -159,9 +168,9 @@ Deliberately reuses the same (copied) building blocks as the sibling services
 | Host path | Purpose |
 |-----------|---------|
 | `/volume2/music/Music` | Library (scanned, mounted **read-only**) |
-| `/volume2/music/Charts` | `missing-flashback.txt`, year map, state, caches |
+| `charts-stack/state` | `missing-flashback.txt`, year map, state, caches |
 
-State, map and cache files (in the Charts folder):
+State, map and cache files (in the state folder):
 `.charts-flashback-state.json` (already-seen songs),
 `.charts-flashback-years.json` (year map, read by charts-import),
 `.charts-flashback-mbcache.json` (MusicBrainz year cache),

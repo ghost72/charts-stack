@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="title">charts-dashboard</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v=flow24">
+<link rel="stylesheet" href="/static/style.css?v=flow26">
 </head>
 <body>
 <header>
@@ -96,7 +96,14 @@ function fmtBytes(b) {
   const u = ["B","KB","MB","GB","TB"];
   let i = 0, n = b;
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return n.toFixed(n >= 10 || i === 0 ? 0 : 1) + " " + u[i];
+  return n.toLocaleString(document.documentElement.lang,
+    {maximumFractionDigits: n >= 10 || i === 0 ? 0 : 1}) + " " + u[i];
+}
+
+function stateLabel(state) {
+  if (!state) return t("state.unknown");
+  const key = "state." + state;
+  return I18N[key] === undefined ? state : t(key);
 }
 
 function ago(iso) {
@@ -393,9 +400,21 @@ function enableDrag() {
   });
 }
 
+function serviceMessage(name, message) {
+  if (name !== "charts-hitparade" || !message) return message;
+  return message
+    .replace(/\b(?:Client|Server) error ['"](\d{3})[^'"]*['"] for url ['"][^'"]*['"](?:\s+For more information check:\s*https?:\/\/[^\s;]+)?/g,
+      "HTTP $1")
+    .replace(/https?:\/\/[^\s"'<>;]+/g, url => {
+      const date = url.match(/\/charts\/[^/]+\/(\d{2})-(\d{2})-(\d{4})(?:[/?#]|$)/);
+      return date ? `${date[1]}.${date[2]}.${date[3]}` : "";
+    })
+    .replace(/\s+/g, " ").trim();
+}
+
 function render(d) {
   document.getElementById("updated").textContent =
-    t("updated.refreshed", {time: new Date().toLocaleTimeString()});
+    t("updated.refreshed", {time: new Date().toLocaleTimeString(document.documentElement.lang)});
 
   // --- Connections (UNIFIED overview of all external/dependent services with
   //     consistent colour semantics) ---
@@ -481,10 +500,10 @@ function render(d) {
   // --- Group 3: helper services (external, not a chart source) ------------
   const helpers = [];
 
-  // iTunes (WAN, live ping; only info for cover art). NEVER err: reachable -> ok,
-  // throttled (429/403) but reachable -> warn, not reachable -> muted.
+  // Helper failures use the same connectivity colours as chart sources.
+  // A reachable but throttled iTunes response remains a warning.
   const it = ext.itunes || {};
-  let itCls = "muted";
+  let itCls = "err";
   if (it.ok) itCls = it.throttled ? "warn" : "ok";
   helpers.push(tile(itCls, t("tile.title.itunes"), [
     it.ok ? t("tile.reachable") : t("tile.not_reachable"),
@@ -495,12 +514,11 @@ function render(d) {
   // charts-energy/-flashback), NOT a chart source -> helper service. Not in use
   // (MB_ENABLED=false) -> muted, like FLASHBACK/Last.fm/Pushover.
   // MusicBrainz is a free, rate-limited community service with frequent brief
-  // outages (503/timeout). It is only a non-critical helper (year resolution
-  // with a decade-midpoint fallback), so an unreachable ping softens to warn
-  // (amber), NOT err (red) - like iTunes, which is never red. muted when off.
+  // outages (503/timeout). Its optional role does not change the connectivity
+  // colour: failed checks are red, disabled checks remain grey.
   const mb = ext.musicbrainz || {};
   let mbCls = "muted";
-  if (mb.configured) mbCls = mb.ok ? "ok" : "warn";
+  if (mb.configured) mbCls = mb.ok ? "ok" : "err";
   helpers.push(tile(mbCls, t("tile.title.musicbrainz"), [
     !mb.configured ? t("tile.not_configured") : (mb.ok ? t("tile.reachable") : t("tile.not_reachable")),
     mb.detail || "",
@@ -543,6 +561,7 @@ function render(d) {
     "charts-recommend": ["listenbrainz", "lastfm"],
     "charts-sync": ["deezer", "lastfm", "apple"],
     "charts-flashback": ["flashback"],
+    "charts-hitparade": ["hitparade"],
   };
 
   // --- Services (container status + run statistics) ---
@@ -633,7 +652,9 @@ function render(d) {
     // configured external source is currently reachable (-> yellow "running again").
     let cls = ct.ok ? "ok" : (ct.state === "restarting" ? "warn" : "err");
     let healLine = "";
-    if (st && st.status === "error") {
+    const sourceIdle = st?.status === "idle" && name === "charts-hitparade"
+      && ext.hitparade?.configured === true;
+    if (ct.ok && st && (st.status === "error" || sourceIdle)) {
       const sources = EXT_SOURCES[name];
       if (sources) {
         const liveOk = sources.some(s => {
@@ -643,7 +664,8 @@ function render(d) {
         });
         if (liveOk) {
           cls = "warn";
-          healLine = `<span class="s-run">${t("svc.heal_recovered")}</span>`;
+          healLine = `<span class="s-run">${t(sourceIdle
+            ? "svc.source_reachable_waiting" : "svc.heal_recovered")}</span>`;
         } else {
           cls = "err";
           healLine = `<span class="s-err">${t("svc.heal_unreachable")}</span>`;
@@ -652,10 +674,10 @@ function render(d) {
         cls = "err";
       }
     }
-    // Disabled/empty hash: idle -> grey (muted), NEVER red. Deliberately placed
-    // AFTER the error/heal block so no later branch overwrites cls again (an
-    // idle service does not run through the error block anyway).
-    if (st && st.status === "idle") cls = "muted";
+    // Disabled/empty source: idle is grey only while its container is healthy.
+    // An enabled Hitparade source uses its current probe without changing the
+    // stored weekly run outcome.
+    if (ct.ok && st && st.status === "idle" && !sourceIdle) cls = "muted";
 
     // --- COMPACT lines (always visible) ---
     const label = (ICON[name] ? ICON[name] + " " : "") + name;
@@ -677,22 +699,23 @@ function render(d) {
 
     // --- DETAIL lines (expandable) ---
     const det = [];
-    let state = ct.state;
-    if (ct.health && ct.health !== "none") state += " / " + ct.health;
+    let state = stateLabel(ct.state);
+    if (ct.health && ct.health !== "none") state += " / " + stateLabel(ct.health);
     det.push(t("svc.container", {state}));
     if (st) {
       const runCls = st.status === "ok" ? "" : (st.status === "error" ? "s-err" : "s-run");
       if (st.status !== "running" && st.last_run_end) {
         det.push(`<span class="${runCls}">` +
                  t("svc.last_run_line", {ago: ago(st.last_run_end),
-                                         status: st.status ? ` (${st.status})` : ""}) +
+                                         status: st.status ? ` (${stateLabel(st.status)})` : ""}) +
                  "</span>");
       } else if (st.status !== "running") {
         det.push(`<span class="muted-txt">${t("svc.no_run_yet")}</span>`);
       }
       if (healLine) det.push(healLine);
-      if (st.status === "idle") det.push(`<span class="muted-txt">${t("svc.idle", {message: st.message || t("svc.deactivated")})}</span>`);
-      else if (st.message) det.push(t("svc.message", {message: st.message}));
+      const message = serviceMessage(name, st.message);
+      if (st.status === "idle") det.push(`<span class="muted-txt">${t("svc.idle", {message: message || t("svc.deactivated")})}</span>`);
+      else if (message) det.push(t("svc.message", {message}));
       if (st.next_run && st.status !== "running") det.push(t("svc.next_prefix", {label: nextRunLabel(st.next_run)}));
       if (st.totals) {
         const tot = Object.entries(st.totals)
@@ -706,7 +729,7 @@ function render(d) {
       if (typeof cnt.scan_total === "number" && cnt.scan_total > 0) {
         const seen = cnt.scan_seen || 0, tot = cnt.scan_total;
         const pct = Math.min(100, Math.round((seen / tot) * 100));
-        const nf = (n) => n.toLocaleString("de-CH");
+        const nf = (n) => n.toLocaleString(document.documentElement.lang);
         det.push(
           `<div class="scan-prog">` +
           `<div class="scan-bar"><div class="scan-fill" style="width:${pct}%"></div></div>` +
@@ -863,9 +886,9 @@ function render(d) {
     tile("info", t("storage.library"),
       lib.artists == null
         ? [t("storage.counting")]
-        : [t("storage.artists", {n: lib.artists.toLocaleString("de-CH")}),
-           t("storage.albums", {n: (lib.albums ?? 0).toLocaleString("de-CH")}),
-           t("storage.songs", {n: (lib.songs ?? 0).toLocaleString("de-CH")})]),
+        : [t("storage.artists", {n: lib.artists.toLocaleString(document.documentElement.lang)}),
+           t("storage.albums", {n: (lib.albums ?? 0).toLocaleString(document.documentElement.lang)}),
+           t("storage.songs", {n: (lib.songs ?? 0).toLocaleString(document.documentElement.lang)})]),
     tile("info", t("storage.charts_share"), [
       t("storage.files", {n: (s.charts_files ?? "–")}),
       fmtBytes(s.charts_bytes),
@@ -1032,7 +1055,7 @@ function renderInProgress(d) {
       if (typeof up.scan_total === "number" && up.scan_total > 0) {
         const seen = up.scan_seen || 0;
         const pct = Math.min(100, Math.round((seen / up.scan_total) * 100));
-        const nf = (n) => n.toLocaleString("de-CH");
+        const nf = (n) => n.toLocaleString(document.documentElement.lang);
         head.push(`<div class="scan-bar"><div class="scan-fill" style="width:${pct}%"></div></div>` +
           `<span class="scan-txt">` +
           t("inflight.upgrade.progress", {seen: nf(seen), total: nf(up.scan_total), pct}) +

@@ -1,5 +1,13 @@
 # charts-hitparade
 
+Globale Song-Zuordnungen aus [charts-config](../charts-config) haben beim
+nächsten Playlist-Abgleich Vorrang; ungültige Ziele fallen auf normales
+Matching zurück.
+
+`PUSHOVER_DEVICE_HITPARADE` in der zentralen `.env` enthält die Zielgeräte,
+kommagetrennt. Leer = keine Nachricht, ohne globalen Rückfall.
+Gerätevalidierung muss vor dem Versand erfolgreich sein.
+
 Holt wöchentlich (sonntags) die **offizielle Schweizer Hitparade** von
 [hitparade.ch](https://hitparade.ch) – die Single-Top-100 –, matcht sie gegen
 deine Library und schreibt eine Playlist `hitparade.m3u` + eine Fehlliste
@@ -12,7 +20,7 @@ dieselbe Mechanik, nur eine andere Quelle: die offizielle IFPI-Schweiz-Chart.
 
 ## Was es macht
 
-- **Sonntag 18:00** (konfigurierbar über `HITPARADE_WEEKDAY`/`HITPARADE_HOUR`):
+- **Sonntag 20:00** als Standard (konfigurierbar über `HITPARADE_WEEKDAY`/`HITPARADE_HOUR`):
   holt die aktuelle Top-100 von hitparade.ch.
 - Matcht jeden Song gegen die Library (gleiche Logik wie charts-sync:
   Fuzzy-Match, `IGNORE_COMPILATIONS`).
@@ -47,6 +55,15 @@ Fehler gemeldet, weil 0 Songs).
 
 ## Monitoring
 
+`RUN_ON_START=1` versucht auch beim nächtlichen Sonntagsstart die datierte
+Seite des jüngsten Sonntags. Ein HTTP 404 kann bedeuten, dass diese Ausgabe noch
+nicht veröffentlicht ist; das ist ohne spätere Quellenprüfung keine bestätigte
+Ursache. Es wird nicht still die Vorwoche als aktuelle Ausgabe verwendet.
+Ein fehlgeschlagener Start verbraucht den geplanten Tageslauf nicht.
+Die tatsächliche NAS-Zeit folgt der bestehenden `.env`, nicht zwingend dem
+Standard 20:00. Bleibt der Fehler nach dem geplanten Lauf bestehen, Logs und
+die datierte Quellseite prüfen.
+
 Liefert hitparade.ch **0 Songs** (Seite umgebaut/blockiert), meldet der Dienst
 `status=error` → die Dashboard-Kachel wird rot/orange. Ist hitparade.ch
 vorübergehend **nicht erreichbar** (5xx/Timeout), meldet der Lauf `idle` (kein
@@ -60,6 +77,14 @@ Run-Gate wird nur bei echtem Erfolg gestempelt. Ein Lauf, der an einem
 vorübergehenden Abruffehler scheitert (auch ein `RUN_ON_START`-Lauf direkt nach
 einem Container-Neustart), wird noch am selben Tag beim nächsten Scheduler-Check
 erneut versucht, statt eine ganze Woche zu warten.
+
+Dieser Wiederholungsversuch gilt am konfigurierten Wochentag **ab der
+konfigurierten Uhrzeit**. Ein früher fehlgeschlagener Start wird vor diesem
+Zeitfenster nicht bei jeder Prüfung erneut abgerufen. Der gespeicherte
+Laufstatus ändert sich erst durch einen tatsächlichen Lauf oder Cache-Resync;
+`next_run` wird unabhängig davon aktualisiert. Die aktuelle HTTP-Prüfung im
+Dashboard läuft davon getrennt (Standard-Cache 120 Sekunden): gelb bedeutet
+„Quelle erreichbar, neuer Lauf ausstehend“, nicht „datierte Ausgabe importiert“.
 
 ## Aufbau der Pushover-Meldung
 

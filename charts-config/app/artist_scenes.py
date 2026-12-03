@@ -10,7 +10,7 @@ import unicodedata
 from datetime import datetime, timezone
 from functools import wraps
 
-from . import config, playlist_rules
+from . import config, playlist_mix, playlist_rules
 
 DEFAULT_SCENE = "My artists"
 MAX_MANUAL_ARTISTS = 50
@@ -136,6 +136,7 @@ def _load_selection() -> dict:
             or not isinstance(scene, str) or not _clean_name(scene, 80)
             or not isinstance(artists, dict)
             or not _valid_scene_downloads(data.get("scene_downloads", {}))
+            or not playlist_mix.valid_mix_names(data.get("mix_playlists", []))
             or not playlist_rules.valid_genre_rules(data.get("genre_playlists", {}))):
         raise ArtistSceneError("file_invalid", 500)
     blocked = data.get("disabled_scene_playlists", {})
@@ -303,17 +304,88 @@ def list_scene_playlists() -> dict:
             if alias != _scene_filename(owner) and _scene_filename(owner) not in existing:
                 genres.pop(_scene_filename(owner), None)
     renameable = _renameable_scenes(selection)
-    return {"playlists": [
+    planned = {_scene_filename(scene): scene
+               for item in selection["artists"].values()
+               if item.get("enabled") and item.get("deezer_id")
+               for scene in _entry_scenes(item)}
+    for alias, title in existing.items():
+        owner = selection.get("scene_files", {}).get(
+            alias, title.removeprefix("Mundart: ") if alias.startswith("mundart-szene-") else title)
+        if alias != _scene_filename(owner):
+            planned.pop(_scene_filename(owner), None)
+    playlists = [
         {"name": name, "title": genres[name][0] if name in genres else
-         existing.get(name) or blocked.get(name) or pending[name],
+         existing.get(name) or blocked.get(name) or pending.get(name) or planned[name],
          "present": name in existing, "disabled": name in blocked,
          **({"deleting": True} if name in pending else {}),
          **({"kind": "genre", **genres[name][1]} if name in genres else {}),
          **({"renameable": True} if name in renameable
             and (name in existing or name in genres)
             and name not in blocked and name not in pending else {})}
-        for name in sorted(existing.keys() | blocked.keys() | pending.keys() | genres.keys())
-    ]}
+        for name in sorted(existing.keys() | blocked.keys() | pending.keys() | genres.keys() | planned.keys())
+    ]
+    return {"playlists": playlists, "mix_options": _mix_options(selection, playlists, names)}
+
+
+def _mix_options(selection: dict, playlists: list[dict], files: list[str]) -> list[dict]:
+    selected = set(selection.get("mix_playlists", []))
+    options = []
+    if config.CHARTS_ARTIST_PLAYLIST == "mundart.m3u":
+        options.append({"name": "mundart.m3u", "title": _unmarked_playlist_title("mundart.m3u") or "mundart.m3u",
+                        "mixed": "mundart.m3u" in selected})
+    for item in playlists:
+        if item.get("deleting"):
+            continue
+        if item.get("kind") == "genre" and ("genre_id" in item or "sources" in item):
+            continue
+        owner = selection.get("scene_files", {}).get(
+            item["name"], item["title"].removeprefix("Mundart: ")
+            if item["name"].startswith("mundart-szene-") else item["title"])
+        name = _scene_filename(owner)
+        options.append({"name": name, "title": item["title"], "mixed": name in selected})
+    for name in sorted(files):
+        if not name.startswith("energy-") or not playlist_mix.valid_mix_names([name]):
+            continue
+        title = _unmarked_playlist_title(name)
+        if title:
+            options.append({"name": name, "title": title,
+                            "mixed": name in selected})
+    return options
+
+
+def _unmarked_playlist_title(name: str) -> str:
+    path = os.path.join(config.MUSIC_DIR, name)
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return ""
+        with open(path, encoding="utf-8") as fh:
+            header = fh.readline(128)
+            title = fh.readline(512)
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeError) as exc:
+        raise ArtistSceneError("playlist_read_failed", 500) from exc
+    if header != "#EXTM3U\n" or not title.startswith("#PLAYLIST:"):
+        return ""
+    return _clean_name(title.removeprefix("#PLAYLIST:"), 100)
+
+
+@_selection_write
+def set_playlist_mixing(name: object, mixed: object) -> dict:
+    if not isinstance(name, str) or type(mixed) is not bool:
+        raise ArtistSceneError("invalid_payload")
+    selection = _load_selection()
+    options = list_scene_playlists()["mix_options"]
+    if name not in {item["name"] for item in options}:
+        raise ArtistSceneError("playlist_not_found", 404)
+    names = set(selection.get("mix_playlists", []))
+    if mixed:
+        names.add(name)
+    else:
+        names.discard(name)
+    selection["mix_playlists"] = sorted(names)
+    _atomic_write(_selection_path(), selection)
+    return {**list_scene_playlists(), "catalog": get_catalog()}
 
 
 def _scene_filename(scene: str) -> str:
@@ -471,6 +543,11 @@ def rename_scene_playlist(name: object, new_scene: object) -> dict:
         new_scene if _normalize_name(scene) == old_key else scene: rule
         for scene, rule in selection.get("genre_playlists", {}).items()
     }
+    old_mix_names = {name, _scene_filename(old_scene)} | {
+        alias for alias, owner in aliases.items() if _normalize_name(owner) == old_key}
+    if old_mix_names.intersection(selection.get("mix_playlists", [])):
+        selection["mix_playlists"] = sorted(
+            (set(selection["mix_playlists"]) - old_mix_names) | {destination})
     for alias, owner in list(aliases.items()):
         if _normalize_name(owner) == old_key:
             del aliases[alias]
@@ -490,16 +567,26 @@ def set_scene_playlist_disabled(name: object, disabled: object) -> dict:
     selection = _load_selection()
     blocked = selection.setdefault("disabled_scene_playlists", {})
     if disabled:
-        title = _scene_playlist_title(name)
-        if not title:
+        if name in selection.get("pending_scene_deletions", {}):
+            raise ArtistSceneError("playlist_delete_pending", 409)
+        owner = _renameable_scenes(selection).get(name)
+        physical = _scene_playlist_title(name)
+        actual_owner = (physical.removeprefix("Mundart: ")
+                        if name.startswith("mundart-szene-") else physical)
+        if not owner and name.startswith("mundart-szene-"):
+            owner = actual_owner
+        if not owner:
             raise ArtistSceneError("playlist_not_found", 404)
-        blocked[name] = title
+        if (os.path.lexists(os.path.join(config.MUSIC_DIR, name))
+                and (not physical or _normalize_name(actual_owner) != _normalize_name(owner))):
+            raise ArtistSceneError("scene_name_conflict", 409)
+        blocked[name] = physical or owner
     else:
         if name not in blocked:
             raise ArtistSceneError("playlist_not_found", 404)
         del blocked[name]
     _atomic_write(_selection_path(), selection)
-    return list_scene_playlists()
+    return {**list_scene_playlists(), "catalog": get_catalog()}
 
 
 @_selection_write
@@ -549,6 +636,8 @@ def delete_scene_playlist(name: object) -> dict:
             entry: value for entry, value in values.items()
             if _normalize_name(entry) != key
         }
+    selection["mix_playlists"] = [entry for entry in selection.get("mix_playlists", [])
+                                  if entry not in names]
     selection["scene_files"] = {entry: owner for entry, owner in aliases.items()
                                if entry not in names and _normalize_name(owner) != key}
     selection["disabled_scene_playlists"] = {
@@ -556,6 +645,30 @@ def delete_scene_playlist(name: object) -> dict:
         if entry not in names and _normalize_name(aliases.get(
             entry, owner.removeprefix("Mundart: ") if entry.startswith("mundart-szene-") else owner)) != key
     }
+    _atomic_write(_selection_path(), selection)
+    return {**list_scene_playlists(), "catalog": get_catalog()}
+
+
+@_selection_write
+def save_source_playlist(payload: object, sources: list[dict]) -> dict:
+    if not isinstance(payload, dict):
+        raise ArtistSceneError("invalid_payload")
+    name = _clean_name(payload.get("name"), 80)
+    replacing = payload.get("replace", False)
+    rule = {"sources": sources}
+    if (not name or type(replacing) is not bool
+            or not playlist_rules.valid_genre_rules({name: rule})):
+        raise ArtistSceneError("invalid_payload")
+    selection = _load_selection()
+    rules = selection.setdefault("genre_playlists", {})
+    if replacing and (name not in rules or
+                      not ("genre_id" in rules[name] or "sources" in rules[name])):
+        raise ArtistSceneError("playlist_not_found", 404)
+    if not replacing and any(_normalize_name(name) == _normalize_name(owner)
+                             for owner in _renameable_scenes(selection).values()):
+        raise ArtistSceneError("scene_name_conflict", 409)
+    rules[name] = rule
+    _check_scene_filenames(selection)
     _atomic_write(_selection_path(), selection)
     return {**list_scene_playlists(), "catalog": get_catalog()}
 

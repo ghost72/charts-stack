@@ -27,7 +27,7 @@ from fastapi.responses import (HTMLResponse, JSONResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 
 from . import (artist_scenes, audio, collector, config, convert, editor,
-               env_editor, i18n, library, trash)
+               env_editor, i18n, library, missing_songs, playlist_rules, song_mappings, trash)
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s")
@@ -110,7 +110,7 @@ async def login_page(error: str = ""):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{i18n.t("config.login.doc_title")}</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css"></head>
+<link rel="stylesheet" href="/static/style.css?v=config51"></head>
 <body class="login"><div class="card">
 <h1>{i18n.t("config.login.heading")}</h1><div class="sub">{i18n.t("config.login.prompt")}</div>
 <form method="post" action="/login">
@@ -293,6 +293,25 @@ async def api_env_save(request: Request):
         return _env_editor_error(err)
 
 
+@app.post("/api/env/reveal")
+async def api_env_reveal(request: Request):
+    if not _current_user(request):
+        return JSONResponse(
+            status_code=401,
+            content={"error": i18n.t("config.api.not_authed")},
+            headers={"Cache-Control": "no-store"},
+        )
+    payload = await _json_payload(request, "config.env.invalid_payload")
+    if isinstance(payload, JSONResponse):
+        payload.headers["Cache-Control"] = "no-store"
+        return payload
+    try:
+        return JSONResponse(env_editor.reveal_secret(payload),
+                            headers={"Cache-Control": "no-store"})
+    except env_editor.EnvEditorError as err:
+        return _env_editor_error(err)
+
+
 @app.get("/api/mundart/artists")
 async def api_mundart_artists(request: Request):
     if not _current_user(request):
@@ -323,7 +342,9 @@ async def api_mundart_scene_playlist_update(request: Request):
     if isinstance(payload, JSONResponse):
         return payload
     try:
-        if payload.get("delete") is True:
+        if "mixed" in payload:
+            result = artist_scenes.set_playlist_mixing(payload.get("name"), payload["mixed"])
+        elif payload.get("delete") is True:
             result = artist_scenes.delete_scene_playlist(payload.get("name"))
         elif "new_scene" in payload:
             result = artist_scenes.rename_scene_playlist(payload.get("name"), payload["new_scene"])
@@ -343,6 +364,48 @@ async def api_genre_playlist_save(request: Request):
     if isinstance(payload, JSONResponse):
         return payload
     try:
+        if isinstance(payload, dict) and "sources" in payload:
+            requested = payload["sources"]
+            if not isinstance(requested, list):
+                raise artist_scenes.ArtistSceneError("invalid_payload")
+            provisional = [{"kind": item.get("kind"), "id": item.get("id"),
+                            "name": item.get("name"), "limit": item.get("limit")}
+                           for item in requested if isinstance(item, dict)]
+            if (len(provisional) != len(requested)
+                    or not playlist_rules.valid_genre_rules({"test": {"sources": provisional}})):
+                raise artist_scenes.ArtistSceneError("invalid_payload")
+            existing = (artist_scenes.get_catalog()["genre_playlists"].get(payload.get("name"), {})
+                        if payload.get("replace") is True and isinstance(payload.get("name"), str)
+                        else {})
+            old_sources = existing.get("sources", [])
+            if "genre_id" in existing:
+                old_sources = [{"kind": "genre", "id": existing["genre_id"],
+                                "name": existing["genre_name"]}]
+            old = {(item["kind"], item["id"]): item["name"] for item in old_sources}
+            genres = None
+            for item in provisional:
+                key = (item["kind"], item["id"])
+                if key in old:
+                    item["name"] = old[key]
+                elif item["kind"] == "genre":
+                    if genres is None:
+                        genres = collector.deezer_genres()
+                    if genres.get("ok") is not True:
+                        raise artist_scenes.ArtistSceneError("genre_source_failed", 502)
+                    genre = next((entry for entry in genres["genres"]
+                                  if entry["id"] == item["id"] and entry["id"] != "0"), None)
+                    if genre is None:
+                        raise artist_scenes.ArtistSceneError("genre_unknown", 409)
+                    item["name"] = genre["name"]
+                elif item["kind"] == "playlist":
+                    result = collector.deezer_playlist_info(item["id"])
+                    if not result.get("ok"):
+                        raise artist_scenes.ArtistSceneError("genre_source_failed", 502)
+                    item["name"] = result["name"]
+                else:
+                    item["name"] = "Energy Xmas"
+            return JSONResponse(artist_scenes.save_source_playlist(payload, provisional),
+                                headers={"Cache-Control": "no-store"})
         if isinstance(payload, dict) and "genre_id" in payload:
             existing = (artist_scenes.get_catalog()["genre_playlists"].get(payload.get("name"))
                         if payload.get("replace") is True and isinstance(payload.get("name"), str)
@@ -426,6 +489,50 @@ async def api_mundart_artist_add(request: Request):
 # request, and map an EditorError's bare code + status onto a localized JSON
 # error. An EditorError.code "foo" maps to the message key
 # "config.tageditor.foo"; 401 reuses the shared config.api.not_authed key.
+
+
+@app.get("/api/missing-songs")
+async def api_missing_songs(request: Request):
+    if not _current_user(request):
+        return JSONResponse(status_code=401, content={"error": i18n.t("config.api.not_authed")})
+    try:
+        return JSONResponse({"ok": True, "audio_enabled": config.TAGEDITOR_AUDIO_ENABLED,
+                             **missing_songs.list_songs()})
+    except (OSError, ValueError) as err:
+        logger.error("Missing songs unavailable: %s", err)
+        return JSONResponse(status_code=503, content={"error": i18n.t("config.ui.missing.error")})
+
+
+@app.get("/api/missing-songs/search")
+async def api_missing_search(request: Request, q: str = "", limit: int = 20):
+    if not _current_user(request):
+        return JSONResponse(status_code=401, content={"error": i18n.t("config.api.not_authed")})
+    return JSONResponse({"ok": True, "results": editor.search(q, limit, exclude_samplers=True)})
+
+
+@app.post("/api/missing-songs/mapping")
+async def api_missing_mapping(request: Request, artist: str = Form(""), title: str = Form(""),
+                              path: str = Form(""), remove: bool = Form(False)):
+    if not _current_user(request):
+        return JSONResponse(status_code=401, content={"error": i18n.t("config.api.not_authed")})
+    try:
+        if remove:
+            relative = None
+        else:
+            real = editor._guarded_realpath(path)
+            relative = os.path.relpath(real, os.path.realpath(config.MUSIC_DIR))
+            if song_mappings.resolve(config.MUSIC_DIR, relative) is None:
+                raise ValueError("Invalid library file")
+        song_mappings.update(config.ARTIST_DATA_DIR, artist, title, relative)
+        return JSONResponse({"ok": True})
+    except editor.EditorError as err:
+        return _editor_error(err)
+    except ValueError as err:
+        logger.warning("Invalid song mapping: %s", err)
+        return JSONResponse(status_code=400, content={"error": i18n.t("config.ui.missing.invalid")})
+    except OSError as err:
+        logger.error("Could not save song mapping: %s", err)
+        return JSONResponse(status_code=503, content={"error": i18n.t("config.ui.missing.error")})
 
 
 def _editor_error(err: "editor.EditorError") -> JSONResponse:

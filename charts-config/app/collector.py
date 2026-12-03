@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import config, i18n
+from . import config, i18n, playlist_rules
 
 logger = logging.getLogger("charts-config")
 
@@ -63,6 +63,23 @@ def _read_status_files() -> dict:
 # commonly occurring special characters (multi-word tags like "classic country"
 # or "r&b" are ALLOWED).
 _TAG_RE = re.compile(r"^[\w\s&/+-]+$", re.UNICODE)
+
+
+def deezer_playlist_info(playlist_id: str) -> dict:
+    """Fetch public playlist metadata for validating a saved source."""
+    try:
+        response = httpx.get(f"https://api.deezer.com/playlist/{playlist_id}",
+                             timeout=8, follow_redirects=True)
+        response.raise_for_status()
+        data = response.json()
+        if (not isinstance(data, dict) or data.get("error")
+                or str(data.get("id")) != playlist_id or data.get("public") is not True
+                or not isinstance(data.get("title"), str)
+                or not playlist_rules.valid_name(data["title"].strip(), 160)):
+            return {"ok": False}
+        return {"ok": True, "name": data["title"].strip()}
+    except (httpx.HTTPError, ValueError):
+        return {"ok": False}
 
 
 def search_deezer_playlists(q: str) -> dict:

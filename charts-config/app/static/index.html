@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="title">charts-config</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v=config43">
-<script src="/static/genre-playlists.js?v=4"></script>
+<link rel="stylesheet" href="/static/style.css?v=config51">
+<script src="/static/genre-playlists.js?v=6"></script>
 </head>
 <body>
 <header>
@@ -42,6 +42,8 @@
             data-i18n="config_tabs.tab.energy">⚡ Energy-Kanäle</button>
     <button type="button" class="tab" data-tab="artists"
             data-i18n="config_tabs.tab.artists">🎤 Künstler & Szenen</button>
+    <button type="button" class="tab" data-tab="missing"
+            data-i18n="missing.tab">Fehlende Songs</button>
     <button type="button" class="tab" data-tab="tageditor"
             data-i18n="config_tabs.tab.tageditor">🏷️ Tag-Editor</button>
     <button type="button" class="tab" data-tab="nonmp3"
@@ -127,6 +129,28 @@
     </div>
   </div>
 
+  <div class="tabpane" data-pane="missing" hidden>
+    <div class="finder finder-full"><div class="finder-box">
+      <div class="missing-controls">
+        <input id="missing-filter" data-i18n-ph="missing.filter" aria-label="Filter">
+        <select id="missing-status" aria-label="Status">
+          <option value="all" data-i18n="missing.all"></option>
+          <option value="open" data-i18n="missing.open"></option>
+          <option value="failed" data-i18n="missing.failed"></option>
+          <option value="requested" data-i18n="missing.requested"></option>
+          <option value="not_queued" data-i18n="missing.not_queued"></option>
+          <option value="excluded" data-i18n="missing.excluded"></option>
+        </select>
+        <button type="button" id="missing-refresh" data-i18n="missing.refresh"></button>
+      </div>
+      <p id="missing-message" role="status"></p>
+      <p id="missing-audio-message" role="status"></p>
+      <div id="missing-results"></div>
+      <h3 data-i18n="missing.saved"></h3>
+      <div id="missing-mappings"></div>
+    </div></div>
+  </div>
+
   <!-- Pane 2: Energy-Kanäle (hidden until selected). Read-only panel that
        mirrors the source finder; it never writes .env/charts.json. The extra
        energy.note.* lines + energy.run_hint stay in the pane; only energy.hint
@@ -193,6 +217,28 @@
         <div id="artist-scene-downloads"></div>
       </div>
       <div class="finder-box">
+        <div class="artist-section-header artist-assignments-header">
+          <h3 id="artist-assignments-heading" data-i18n="artists.assignments"></h3>
+          <button type="button" id="artist-save-settings" class="btn-sm"
+                  data-artist-save data-i18n="artists.save" disabled>Speichern</button>
+        </div>
+        <p class="artist-section-hint" data-i18n="artists.multiple_scenes_hint"></p>
+        <div class="artist-list-filters">
+          <label for="artist-list-search" data-i18n="artists.list_search"></label>
+          <input id="artist-list-search" type="search" autocomplete="off"
+                 data-i18n-ph="artists.list_search_placeholder">
+          <label for="artist-list-playlist" data-i18n="artists.list_playlist"></label>
+          <select id="artist-list-playlist">
+            <option value="" data-i18n="artists.list_all_playlists"></option>
+          </select>
+        </div>
+        <p class="artist-section-hint" data-i18n="artists.list_filter_hint"></p>
+        <div id="artist-msg" class="artist-msg artist-save-message" role="status"></div>
+        <div id="artist-list">
+          <div class="muted-txt" data-i18n="artists.loading"></div>
+        </div>
+      </div>
+      <div class="finder-box">
         <div class="artist-section-header">
           <h3 data-i18n="artists.playlist_overview"></h3>
           <button type="button" class="btn-sm" id="artist-playlists-refresh"
@@ -215,7 +261,29 @@
           </div>
           <div class="genre-field">
             <label for="genre-select" data-i18n="genres.select"></label>
-            <select id="genre-select" required></select>
+            <select id="genre-select"></select>
+          </div>
+          <div class="genre-field genre-field-wide">
+            <button type="button" class="btn-sm" id="genre-add" data-i18n="genres.add_genre"></button>
+          </div>
+          <div class="genre-field">
+            <label for="genre-preset" data-i18n="genres.preset"></label>
+            <select id="genre-preset">
+              <option value="" data-i18n="genres.choose_preset"></option>
+              <option value="playlist:3833591862">Christmas Pop — Deezer Pop Editor</option>
+              <option value="playlist:6583515484">Christmas Rock — aormike</option>
+              <option value="playlist:14628028581">Christmas Classical — Hamangbel</option>
+              <option value="energy:xmas">Energy Xmas</option>
+            </select>
+          </div>
+          <div class="genre-field">
+            <label for="genre-playlist-id" data-i18n="genres.playlist_id"></label>
+            <input id="genre-playlist-id" inputmode="numeric" pattern="[0-9]*">
+          </div>
+          <div class="genre-field genre-field-wide">
+            <p class="artist-section-hint" data-i18n="genres.energy_hint"></p>
+            <button type="button" class="btn-sm" id="genre-add-source" data-i18n="genres.add_source"></button>
+            <div id="genre-sources"></div>
           </div>
           <div class="genre-field">
             <label for="genre-limit" data-i18n="genres.limit"></label>
@@ -223,7 +291,7 @@
           </div>
           <div class="genre-actions">
             <button id="genre-save" type="submit" data-i18n="genres.save" disabled></button>
-            <button id="genre-cancel" type="button" class="btn-sm" data-i18n="artists.cancel" hidden></button>
+            <button id="genre-cancel" type="button" class="btn-sm secondary" data-i18n="artists.cancel" hidden></button>
           </div>
         </form>
         <div id="genre-save-status" class="artist-msg" role="status"></div>
@@ -256,28 +324,6 @@
           </div>
         </form>
       </dialog>
-      <div class="finder-box">
-        <div class="artist-section-header artist-assignments-header">
-          <h3 id="artist-assignments-heading" data-i18n="artists.assignments"></h3>
-          <button type="button" id="artist-save-settings" class="btn-sm"
-                  data-artist-save data-i18n="artists.save" disabled>Speichern</button>
-        </div>
-        <p class="artist-section-hint" data-i18n="artists.multiple_scenes_hint"></p>
-        <div class="artist-list-filters">
-          <label for="artist-list-search" data-i18n="artists.list_search"></label>
-          <input id="artist-list-search" type="search" autocomplete="off"
-                 data-i18n-ph="artists.list_search_placeholder">
-          <label for="artist-list-playlist" data-i18n="artists.list_playlist"></label>
-          <select id="artist-list-playlist">
-            <option value="" data-i18n="artists.list_all_playlists"></option>
-          </select>
-        </div>
-        <p class="artist-section-hint" data-i18n="artists.list_filter_hint"></p>
-        <div id="artist-msg" class="artist-msg artist-save-message" role="status"></div>
-        <div id="artist-list">
-          <div class="muted-txt" data-i18n="artists.loading"></div>
-        </div>
-      </div>
     </div>
   </div>
 
@@ -288,7 +334,7 @@
       <input id="env-filter" type="search" autocomplete="off"
              data-i18n-ph="env.search_placeholder"
              placeholder="Filter settings by name or description">
-      <button type="button" id="env-reload" class="btn-sm"
+      <button type="button" id="env-reload" class="btn-sm secondary"
               data-i18n="env.reload">Neu laden</button>
       <button type="button" id="env-save" class="btn-sm"
               data-i18n="env.save">.env speichern und neu aufbauen</button>
@@ -412,7 +458,7 @@
                        The play triangle lives in an inner span so the C2 sheen
                        gradient does not fight the glyph. -->
                   <button type="button" id="te-play" class="te-play-overlay" hidden
-                          data-i18n-title="tageditor.play.title" aria-label="Play"><span class="te-play-glyph">▶</span></button>
+                          data-i18n-title="tageditor.play.title" data-i18n-aria="tageditor.play.title" aria-label="Play"><span class="te-play-glyph">▶</span></button>
                   <audio id="te-audio" preload="none"></audio>
                 </div>
               </div>
@@ -632,6 +678,9 @@ function applyStaticI18n() {
   document.querySelectorAll("[data-i18n-title]").forEach(el => {
     el.title = t(el.dataset.i18nTitle);
   });
+  document.querySelectorAll("[data-i18n-aria]").forEach(el => {
+    el.setAttribute("aria-label", t(el.dataset.i18nAria));
+  });
 }
 
 // Static fallback genre table (snapshot of stable Deezer genre IDs), used when
@@ -704,8 +753,11 @@ function snippetCell(snippet) {
 function renderGenres(rows) {
   const tb = document.querySelector("#dz-genres tbody");
   if (!tb) return;
+  const labels = {"0": "all", "98": "classical", "173": "films_games",
+    "2": "african", "12": "brazilian", "16": "indian"};
   tb.innerHTML = rows.map(([id, name]) =>
-    `<tr><td class="mono">${esc(id)}</td><td>${esc(name)}</td></tr>`).join("");
+    `<tr><td class="mono">${esc(id)}</td><td>${esc(
+      labels[id] ? t("finder.genre." + labels[id]) : name)}</td></tr>`).join("");
 }
 
 async function loadGenres() {
@@ -879,6 +931,11 @@ async function checkAppleChart(country, limit) {
 // Fail-open like searchDeezerPlaylists: any non-OK / !ok / empty result shows
 // the energy.unreachable message instead of throwing. Status is a badge span,
 // snippet is the shared snippetCell() markup.
+function energyModeLabel(mode) {
+  const key = "energy.mode." + mode;
+  return I18N[key] === undefined ? mode : t(key);
+}
+
 async function loadEnergyChannels() {
   const box = document.getElementById("energy-channels");
   if (!box) return;
@@ -893,10 +950,10 @@ async function loadEnergyChannels() {
       {label: t("energy.col.channel"), get: c => c.display, type: "string", sortable: true},
       {label: t("energy.col.slug"), get: c => c.slug, type: "string", sortable: true},
       {label: t("energy.col.genre"), get: c => c.genre, type: "string", sortable: true},
-      {label: t("energy.col.mode"), get: c => c.mode, type: "string", sortable: true},
+      {label: t("energy.col.mode"), get: c => energyModeLabel(c.mode), type: "string", sortable: true},
       {label: t("energy.col.status"), type: "raw", sortable: false, get: c => {
         const cls = c.active ? "active" : "inactive";
-        const txt = c.active ? t("energy.status.active", {mode: c.active_mode})
+        const txt = c.active ? t("energy.status.active", {mode: energyModeLabel(c.active_mode)})
                              : t("energy.status.inactive");
         let out = `<span class="nrj-badge ${cls}">${esc(txt)}</span>`;
         // G2 liveness badge (read-only): "live"/"dead" from the daily re-probe.
@@ -1412,7 +1469,9 @@ async function loadScenePlaylists(button = null, manualRefresh = false) {
   const refresh = document.getElementById("artist-playlists-refresh");
   if (refresh.disabled || document.getElementById("artist-rename-dialog").open) return false;
   const renaming = button?.dataset.rename === "true";
-  const deleting = !!button && !renaming;
+  const toggling = button?.dataset.toggle === "true";
+  const mixing = button?.dataset.mix === "true";
+  const deleting = !!button && !renaming && !toggling && !mixing;
   const pane = box.closest('[data-pane="artists"]');
   if (manualRefresh && (!_artistSceneState || _artistSaving || genreEditor.saving)) {
     feedback.className = "artist-msg error";
@@ -1421,7 +1480,7 @@ async function loadScenePlaylists(button = null, manualRefresh = false) {
   }
   const catalogBeforeRefresh = _artistSceneState;
   let newScene;
-  if (renaming || deleting) {
+  if (renaming || deleting || toggling || mixing) {
     if (!_artistSceneState || _artistSaving || artistDraft().size || genreEditor.dirty || genreEditor.saving) {
       feedback.className = "artist-msg error";
       feedback.textContent = t("artists.playlist_save_first");
@@ -1430,7 +1489,7 @@ async function loadScenePlaylists(button = null, manualRefresh = false) {
     if (renaming) {
       newScene = await requestSceneRename();
       if (!newScene) return;
-    } else if (!await requestPlaylistDelete(button.dataset.title)) return;
+    } else if (deleting && !await requestPlaylistDelete(button.dataset.title)) return;
     // prevent edits against the pre-rename catalog while the request is in flight
     pane.inert = true;
   }
@@ -1446,7 +1505,8 @@ async function loadScenePlaylists(button = null, manualRefresh = false) {
     options.headers = {"Content-Type": "application/json"};
     options.body = JSON.stringify({
       name: button.dataset.name,
-      ...(renaming ? {new_scene: newScene} : {delete: true}),
+      ...(renaming ? {new_scene: newScene} : mixing ? {mixed: button.dataset.enableMix === "true"} : toggling
+        ? {disabled: button.dataset.disable === "true"} : {delete: true}),
     });
     button.disabled = true;
   }
@@ -1479,7 +1539,8 @@ async function loadScenePlaylists(button = null, manualRefresh = false) {
       const name = document.createElement("div");
       name.className = "artist-search-result-name";
       const status = item.deleting ? "pending" :
-        item.disabled ? (item.present ? "pending" : "disabled") : item.present ? "present" : "planned";
+        item.disabled ? (item.present ? "disabled_pending" : "disabled") : item.present ? "present" :
+          item.kind !== "genre" && !_artistSceneState?.scene_playlists ? "global_paused" : "planned";
       const title = document.createElement("strong");
       title.textContent = item.title;
       const state = document.createElement("div");
@@ -1489,7 +1550,9 @@ async function loadScenePlaylists(button = null, manualRefresh = false) {
       if (item.kind === "genre") {
         const genres = document.createElement("div");
         genres.className = "artist-section-hint";
-        genres.textContent = item.genre_id != null
+        genres.textContent = item.sources
+          ? item.sources.map(source => `${source.name} (${source.limit})`).join(" · ")
+          : item.genre_id != null
           ? t("genres.source_rule_summary", {genre: item.genre_name || item.genre_id, limit: item.limit})
           : t("genres.legacy_rule_summary", {genres: (item.genres || []).join(", ")});
         name.append(genres);
@@ -1502,6 +1565,16 @@ async function loadScenePlaylists(button = null, manualRefresh = false) {
       action.disabled = item.deleting === true;
       action.textContent = t("artists.playlist_delete_permanent");
       row.append(name);
+      if (!item.deleting) {
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = item.disabled ? "btn-sm success" : "btn-sm secondary";
+        toggle.dataset.name = item.name;
+        toggle.dataset.toggle = "true";
+        toggle.dataset.disable = String(!item.disabled);
+        toggle.textContent = t(item.disabled ? "artists.playlist_enable" : "artists.playlist_disable");
+        row.append(toggle);
+      }
       if (item.renameable) {
         const rename = document.createElement("button");
         rename.type = "button";
@@ -1511,7 +1584,7 @@ async function loadScenePlaylists(button = null, manualRefresh = false) {
         rename.textContent = t("artists.scene_rename");
         row.append(rename);
       }
-      if (item.kind === "genre" && item.genre_id != null && !item.deleting) {
+      if (item.kind === "genre" && (item.genre_id != null || item.sources) && !item.deleting) {
         const edit = document.createElement("button");
         edit.type = "button";
         edit.className = "btn-sm";
@@ -1523,14 +1596,46 @@ async function loadScenePlaylists(button = null, manualRefresh = false) {
       row.append(action);
       box.append(row);
     }
+    if (Array.isArray(data.mix_options) && data.mix_options.length) {
+      const heading = document.createElement("h4");
+      heading.textContent = t("artists.mix_heading");
+      const hint = document.createElement("p");
+      hint.className = "artist-section-hint";
+      hint.textContent = t("artists.mix_hint");
+      box.append(heading, hint);
+      for (const item of data.mix_options) {
+        const row = document.createElement("div");
+        row.className = "artist-search-result";
+        const name = document.createElement("div");
+        name.className = "artist-search-result-name";
+        const title = document.createElement("strong");
+        title.textContent = item.title;
+        const filename = document.createElement("div");
+        filename.className = "artist-section-hint";
+        filename.textContent = item.name;
+        name.append(title, filename);
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.className = item.mixed ? "btn-sm success" : "btn-sm secondary";
+        toggle.dataset.name = item.name;
+        toggle.dataset.mix = "true";
+        toggle.dataset.enableMix = String(!item.mixed);
+        toggle.setAttribute("aria-pressed", String(item.mixed));
+        toggle.textContent = t(item.mixed ? "artists.mix_on" : "artists.mix_off");
+        row.append(name, toggle);
+        box.append(row);
+      }
+    }
     feedback.textContent = manualRefresh
-      ? t("artists.playlist_refreshed", {time: new Date().toLocaleTimeString()})
+      ? t("artists.playlist_refreshed", {time: new Date().toLocaleTimeString(document.documentElement.lang)})
       : "";
     if (manualRefresh) feedback.classList.add("ok");
-    if (renaming || deleting) {
+    if (renaming || deleting || toggling || mixing) {
       renderArtistCatalog(data.catalog);
       feedback.classList.add("ok");
-      feedback.textContent = t(renaming ? "artists.scene_renamed" : "artists.playlist_deleted");
+      feedback.textContent = t(mixing ? "artists.mix_saved" : renaming ? "artists.scene_renamed" : deleting
+        ? "artists.playlist_deleted" : button.dataset.disable === "true"
+          ? "artists.playlist_disabled_saved" : "artists.playlist_enabled_saved");
     }
     return true;
   } catch (error) {
@@ -1541,9 +1646,9 @@ async function loadScenePlaylists(button = null, manualRefresh = false) {
     box.removeAttribute("aria-busy");
     refresh.disabled = false;
     if (button) button.disabled = false;
-    if (renaming || deleting || manualRefresh) {
+    if (renaming || deleting || toggling || mixing || manualRefresh) {
       pane.inert = false;
-      if (renaming || deleting) refresh.focus();
+      if (renaming || deleting || toggling || mixing) refresh.focus();
     }
   }
 }
@@ -1673,6 +1778,8 @@ function initArtistScenes() {
 
 let _envConfiguration = null;
 let _envLoaded = false;
+let _envRevealed = new WeakMap();
+let _envRevealPending = 0;
 
 function setEnvMessage(message, kind) {
   const el = document.getElementById("env-msg");
@@ -1687,6 +1794,7 @@ function envDocLink(link) {
 
 function renderEnvEditor(data) {
   _envConfiguration = data;
+  _envRevealed = new WeakMap();
   const groupRoot = document.getElementById("env-groups");
   const groups = data.groups || [];
   if (!groups.length) {
@@ -1697,16 +1805,37 @@ function renderEnvEditor(data) {
       const fields = group.fields.map(field => {
         const key = esc(field.key);
         const searchText = esc(
-          [field.key, field.label, field.description, group.name]
+          [field.key, field.label, field.display_name, field.description, group.name]
             .join(" ").toLowerCase());
         const currentValue = field.secret ? "" : (field.value || "");
         const escapedValue = esc(currentValue);
         const placeholder = field.secret
-          ? t("env.secret_placeholder")
+          ? (field.configured ? "\u2022".repeat(12) : t("env.secret_placeholder"))
           : (field.example_value || "");
         const isLong = !field.secret &&
           (field.type === "json" || currentValue.length > 180);
-        const input = isLong
+        const choices = !field.secret && Array.isArray(field.choices) ? field.choices : null;
+        const retainedChoice = choices && !choices.includes(currentValue);
+        const options = choices ? choices.map(value => {
+          const label = value === "" ? t("env.choice.empty")
+            : field.type === "boolean" ? t(value === "1" ? "env.choice.on" : "env.choice.off")
+            : field.type === "language" ? t(`env.choice.language_${value}`)
+            : field.type === "playlist_order" ? t(value === "chart"
+              ? "env.choice.order_chart" : "env.choice.order_newest")
+            : field.key === "HITPARADE_WEEKDAY" ? t(`env.choice.day_${value}`)
+            : field.key.endsWith("_HOUR") ? value.padStart(2, "0") + ":00" : value;
+          return `<option value="${esc(value)}"${value === currentValue ? " selected" : ""}>` +
+            `${esc(label)}</option>`;
+        }).join("") : "";
+        let input = choices
+          ? `<select id="env-${key}" data-env-input data-env-key="${key}" data-secret="false"` +
+            ` data-original="${escapedValue}" data-optional="${field.optional}"` +
+            ` data-set="${field.is_set}">` +
+            (retainedChoice ? `<option value="${escapedValue}" selected disabled>` +
+              `${esc(t("env.choice.saved", {value: currentValue}))}</option>` : "") +
+            options + `</select>` +
+            (retainedChoice ? `<div class="env-choice-hint">${esc(t("env.choice.saved_hint"))}</div>` : "")
+          : isLong
           ? `<textarea id="env-${key}" data-env-input data-env-key="${key}" data-secret="false"` +
             ` data-original="${escapedValue}" data-optional="${field.optional}"` +
             ` data-set="${field.is_set}">${escapedValue}</textarea>`
@@ -1716,6 +1845,18 @@ function renderEnvEditor(data) {
             ` data-set="${field.is_set}" value="${escapedValue}"` +
             ` placeholder="${esc(placeholder)}"` +
             ` autocomplete="${field.secret ? "new-password" : "off"}">`;
+        if (field.secret) {
+          input = `<div class="env-secret-row">${input}` +
+            `<textarea id="env-visible-${key}" aria-label="${key}" rows="1" hidden></textarea>` +
+            `<button type="button" class="btn-sm secondary env-secret-toggle"` +
+            ` data-env-reveal="${key}" aria-controls="env-${key}" aria-pressed="false"` +
+            ` aria-label="${esc(t("env.secret_show"))}" title="${esc(t("env.secret_show"))}">` +
+            `<svg class="eye-closed" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">` +
+            `<path d="M3 9c2.4 3 5.4 4.5 9 4.5S18.6 12 21 9M6 12l-2 2m5-1-1 3m7-3 1 3m2-4 2 2"/></svg>` +
+            `<svg class="eye-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">` +
+            `<path d="M2 12s3.7-6 10-6 10 6 10 6-3.7 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>` +
+            `</button></div>`;
+        }
         const status = field.secret
           ? t(field.configured ? "env.secret_set" : "env.secret_unset")
           : t("env.source_" + field.source);
@@ -1730,7 +1871,8 @@ function renderEnvEditor(data) {
           ? field.links.filter(link => !groupUrls.has(link.url)).map(envDocLink).join(" ")
           : "";
         return `<div class="env-field${isLong ? " env-field-wide" : ""}" data-env-search="${searchText}">` +
-          `<label class="env-field-label" for="env-${key}">${key}</label>` +
+          `<label class="env-field-label" for="env-${key}">${key}` +
+          (field.display_name ? ` · ${esc(field.display_name)}` : "") + `</label>` +
           `<div class="env-field-meta">${esc(status)}</div>` +
           `${input}` +
           (field.description
@@ -1837,6 +1979,67 @@ function initEnvEditor() {
       if (unset) unset.checked = false;
     }
   });
+  document.getElementById("env-groups").addEventListener("click", async event => {
+    const button = event.target.closest("[data-env-reveal]");
+    if (!button || !_envConfiguration) return;
+    const input = document.getElementById("env-" + button.dataset.envReveal);
+    const visibleInput = document.getElementById("env-visible-" + button.dataset.envReveal);
+    if (!visibleInput.hidden) {
+      visibleInput.hidden = true;
+      input.hidden = false;
+      input.value = "";
+      input.readOnly = true;
+      input.placeholder = visibleInput.value
+        ? "\u2022".repeat(12) : t("env.secret_placeholder");
+    } else {
+      if (!_envRevealed.has(input) && !input.value) {
+        const configuration = _envConfiguration;
+        button.disabled = true;
+        input.readOnly = true;
+        _envRevealPending++;
+        try {
+          const response = await fetch("/api/env/reveal", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+              key: button.dataset.envReveal,
+              revision: configuration.revision,
+              template_revision: configuration.template_revision,
+            }),
+            cache: "no-store",
+          });
+          const data = await response.json();
+          if (!response.ok || !data || !data.ok) {
+            setEnvMessage((data && data.error) || t("env.reveal_error"), "error");
+            if (response.status === 409) _envLoaded = false;
+            return;
+          }
+          if (_envConfiguration !== configuration || !input.isConnected) return;
+          visibleInput.value = data.value;
+          _envRevealed.set(input, {original: data.value});
+          setEnvMessage("");
+        } catch (error) {
+          setEnvMessage(t("env.reveal_error"), "error");
+          return;
+        } finally {
+          _envRevealPending--;
+          button.disabled = false;
+          input.readOnly = false;
+        }
+      } else if (!_envRevealed.has(input)) {
+        visibleInput.value = input.value;
+        _envRevealed.set(input, {original: null});
+      }
+      input.hidden = true;
+      visibleInput.hidden = false;
+    }
+    const visible = !visibleInput.hidden;
+    const label = t(visible ? "env.secret_hide" : "env.secret_show");
+    button.setAttribute("aria-pressed", String(visible));
+    button.setAttribute("aria-label", label);
+    button.setAttribute("aria-controls", (visible ? "env-visible-" : "env-") + button.dataset.envReveal);
+    button.title = label;
+  });
   document.querySelector('[data-pane="env"]').addEventListener("click", event => {
     const button = event.target.closest("[data-env-copy]");
     if (!button || !_envConfiguration || !_envConfiguration.apply_command) return;
@@ -1847,8 +2050,12 @@ function initEnvEditor() {
 
 async function saveEnvEditor() {
   if (!_envConfiguration) return;
-  const values = {};
-  const secrets = {};
+  if (_envRevealPending) {
+    setEnvMessage(t("env.reveal_wait"), "error");
+    return;
+  }
+  const values = Object.create(null);
+  const secrets = Object.create(null);
   const unset = [];
   const clearSecrets = [];
   document.querySelectorAll("#env-groups [data-env-input]").forEach(input => {
@@ -1861,7 +2068,14 @@ async function saveEnvEditor() {
       unset.push(key);
     } else if (input.dataset.secret === "true") {
       if (clearBox && clearBox.checked) clearSecrets.push(key);
-      else if (input.value) secrets[key] = input.value;
+      else if (_envRevealed.has(input)) {
+        const value = document.getElementById("env-visible-" + key).value;
+        const original = _envRevealed.get(input).original;
+        if (value !== original) {
+          if (value) secrets[key] = value;
+          else if (original !== null) clearSecrets.push(key);
+        }
+      } else if (input.value) secrets[key] = input.value;
     } else if (input.value !== input.dataset.original) {
       values[key] = input.value;
     }
@@ -2032,7 +2246,7 @@ function initTagEditor() {
   function renderMissingMetadata() {
     if (!missingData) return;
     const data = missingData;
-    const date = new Date(data.generated_at).toLocaleString();
+    const date = new Date(data.generated_at).toLocaleString(document.documentElement.lang);
     const counts = {year: 0, album: 0, track: 0, unreadable: 0};
     for (const song of data.songs) {
       if (song.unreadable) {
@@ -2249,6 +2463,7 @@ function initTagEditor() {
         // the per-song playable state): MP3 -> "Play", FLAC -> "MP3 only".
         playBtn.title = t(song.playable ? "tageditor.play.title"
                                         : "tageditor.play.mp3only");
+        playBtn.setAttribute("aria-label", playBtn.title);
         playBtn.dataset.src = song.playable ? src : "";
       }
     }
@@ -3024,6 +3239,185 @@ function initTagEditor() {
   }
 }
 
+let missingData = {songs: [], mappings: []};
+const missingMessage = document.getElementById("missing-message");
+const missingAudioMessage = document.getElementById("missing-audio-message");
+let missingAudio = null;
+let missingAudioButton = null;
+
+function stopMissingAudio() {
+  if (missingAudio) {
+    missingAudio.pause();
+    missingAudio.removeAttribute("src");
+    missingAudio.load();
+  }
+  if (missingAudioButton) {
+    missingAudioButton.textContent = t("missing.play");
+    missingAudioButton.setAttribute("aria-pressed", "false");
+  }
+  missingAudioButton = null;
+}
+
+function addMissingPlayButton(parent, path) {
+  if (!path) return;
+  const button = missingElement("button", t("missing.play"), parent);
+  button.type = "button";
+  button.className = "missing-play";
+  button.setAttribute("aria-pressed", "false");
+  if (!missingData.audio_enabled) {
+    button.disabled = true;
+    button.title = t("missing.audio_disabled");
+    return;
+  }
+  button.addEventListener("click", async () => {
+    if (missingAudioButton === button) {
+      stopMissingAudio();
+      return;
+    }
+    stopMissingAudio();
+    if (!missingAudio) {
+      missingAudio = new Audio();
+      missingAudio.preload = "none";
+      missingAudio.addEventListener("ended", stopMissingAudio);
+      missingAudio.addEventListener("error", () => {
+        if (!missingAudioButton) return;
+        stopMissingAudio();
+        missingAudioMessage.textContent = t("missing.audio_error");
+      });
+    }
+    missingAudioMessage.textContent = "";
+    missingAudioButton = button;
+    button.textContent = t("missing.pause");
+    button.setAttribute("aria-pressed", "true");
+    missingAudio.src = "/api/tageditor/audio?path=" + encodeURIComponent(path);
+    try {
+      await missingAudio.play();
+    } catch (error) {
+      if (missingAudioButton === button) {
+        stopMissingAudio();
+        missingAudioMessage.textContent = t("missing.audio_error");
+      }
+    }
+  });
+}
+
+async function loadMissingSongs() {
+  missingMessage.textContent = t("missing.loading");
+  try {
+    const response = await fetch("/api/missing-songs", {cache: "no-store"});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || t("missing.error"));
+    missingData = data;
+    missingMessage.textContent = [
+      data.unavailable.length ? t("missing.unavailable_sources") + " " + data.unavailable.join(", ") : "",
+      !data.audio_enabled ? t("missing.audio_disabled") : "",
+    ].filter(Boolean).join(" ");
+    renderMissingSongs();
+  } catch (error) {
+    missingMessage.textContent = error.message || t("missing.error");
+  }
+}
+
+function missingElement(tag, text, parent) {
+  const element = document.createElement(tag);
+  element.textContent = text;
+  parent.appendChild(element);
+  return element;
+}
+
+async function saveMissingMapping(song, path, remove) {
+  if (!confirm(t(remove ? "missing.remove_confirm" : "missing.confirm",
+                 {song: song.artist + " - " + song.title, path: path || song.path}))) return;
+  try {
+    const body = new URLSearchParams({artist: song.artist, title: song.title,
+                                      path: path || "", remove: remove ? "true" : "false"});
+    const response = await fetch("/api/missing-songs/mapping", {method: "POST", body});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || t("missing.error"));
+    await loadMissingSongs();
+  } catch (error) {
+    missingMessage.textContent = error.message || t("missing.error");
+  }
+}
+
+function renderMissingSongs() {
+  stopMissingAudio();
+  const list = document.getElementById("missing-results");
+  const saved = document.getElementById("missing-mappings");
+  list.replaceChildren();
+  saved.replaceChildren();
+  const query = document.getElementById("missing-filter").value.trim().toLocaleLowerCase();
+  const status = document.getElementById("missing-status").value;
+  for (const song of missingData.songs) {
+    if (status === "not_queued" && song.active) continue;
+    if (status === "excluded" && !song.excluded) continue;
+    if (!["all", "not_queued", "excluded"].includes(status) && song.status !== status) continue;
+    if (query && !(song.artist + " " + song.title).toLocaleLowerCase().includes(query)) continue;
+    const row = missingElement("div", "", list);
+    row.className = "missing-row";
+    missingElement("strong", song.artist + " - " + song.title, row);
+    const mapped = song.mapped === true ? " · " + t("missing.mapped")
+      : song.mapped === false ? " · " + t("missing.unavailable") : "";
+    const queue = (!song.active ? " · " + t("missing.not_queued") : "")
+      + (song.excluded ? " · " + t("missing.excluded") : "");
+    missingElement("div", t("missing." + song.status) + mapped + queue + " · " + song.sources.join(", "), row);
+    const copy = missingElement("button", t("missing.copy"), row);
+    copy.type = "button";
+    copy.addEventListener("click", () => copySnippet(song.artist + " - " + song.title, copy));
+    addMissingPlayButton(row, song.audio_path);
+    attachMissingSearch(row, song);
+  }
+  if (!list.children.length) missingElement("p", t("missing.empty"), list);
+  for (const song of missingData.mappings) {
+    const row = missingElement("div", "", saved);
+    row.className = "missing-row";
+    missingElement("strong", song.artist + " - " + song.title, row);
+    missingElement("div", song.path + (song.available ? "" : " · " + t("missing.unavailable")), row);
+    addMissingPlayButton(row, song.audio_path);
+    const remove = missingElement("button", t("missing.remove"), row);
+    remove.type = "button";
+    remove.className = "missing-remove";
+    remove.addEventListener("click", () => saveMissingMapping(song, "", true));
+    attachMissingSearch(row, song);
+  }
+}
+
+function attachMissingSearch(row, song) {
+  const input = missingElement("input", "", row);
+  input.placeholder = t("missing.library_search");
+  input.setAttribute("aria-label", t("missing.library_search"));
+  const search = missingElement("button", t("missing.search"), row);
+  search.type = "button";
+  const results = missingElement("div", "", row);
+  search.addEventListener("click", async () => {
+    try {
+      const response = await fetch("/api/missing-songs/search?q=" + encodeURIComponent(input.value),
+                                   {cache: "no-store"});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || t("missing.error"));
+      stopMissingAudio();
+      results.replaceChildren();
+      if (!data.results.length) missingElement("div", t("missing.no_results"), results);
+      for (const candidate of data.results) {
+        const result = missingElement("div", "", results);
+        result.className = "missing-candidate";
+        const button = missingElement("button",
+          [candidate.artist, candidate.title, candidate.album, candidate.path,
+           t(candidate.origin === "stack" ? "missing.origin_stack" : "missing.origin_unknown")]
+            .filter(Boolean).join(" · "), result);
+        button.type = "button";
+        button.addEventListener("click", () => saveMissingMapping(song, candidate.path, false));
+        addMissingPlayButton(result, candidate.path);
+      }
+    } catch (error) {
+      results.textContent = error.message || t("missing.error");
+    }
+  });
+}
+document.getElementById("missing-refresh").addEventListener("click", loadMissingSongs);
+document.getElementById("missing-filter").addEventListener("input", renderMissingSongs);
+document.getElementById("missing-status").addEventListener("change", renderMissingSongs);
+
 // --- Tab switcher (config) --------------------------------------------------
 // Pure layout: toggles which .tabpane is visible and updates the per-tab header
 // title/description. No section markup, element ID, form, or request handler is
@@ -3035,6 +3429,7 @@ const PANE_HEAD = {
   finder:    { title: "section.finder",            desc: "finder.hint",            html: true  },
   energy:    { title: "section.energy",            desc: "energy.hint",            html: true  },
   artists:   { title: "section.artists",           desc: "artists.hint",           html: false },
+  missing:   { title: "missing.tab",               desc: "missing.hint",           html: false },
   env:       { title: "section.env",               desc: "env.hint",               html: false },
   tageditor: { title: "section.tageditor",         desc: "tageditor.hint",         html: false },
   nonmp3:    { title: "tageditor.nonmp3.heading",  desc: "tageditor.nonmp3.hint",  html: false },
@@ -3061,6 +3456,7 @@ function activateTab(target) {
   // A lingering delete/restore success message is transient: clear it on any
   // tab switch (the user navigated away from the action's context).
   clearTagEditorSuccessMsg();
+  if (target !== "missing") stopMissingAudio();
   configTabs.forEach(b => b.classList.toggle("active", b.dataset.tab === target));
   document.querySelectorAll("[data-pane]").forEach(p => {
     p.hidden = p.dataset.pane !== target;
@@ -3097,6 +3493,7 @@ configTabs.forEach(tab => {
     activateTab(tab.dataset.tab);
     if (tab.dataset.tab === "artists") loadMundartArtists();
     if (tab.dataset.tab === "env") loadEnvEditor();
+    if (tab.dataset.tab === "missing") loadMissingSongs();
   });
 });
 setPaneHead("finder");   // fill the header for the default (finder) tab on load

@@ -4,7 +4,7 @@
 
 Schickt einmal täglich eine **Pushover-Zusammenfassung** der Songs, die in den
 letzten 24 h neu in die Library einsortiert wurden – gruppiert nach Quelle
-(Aktuelle Charts, Schweizer Mundart, FLASHBACK FM, Energy, manuell angefordert …).
+(Aktuelle Charts, Schweizer Musik, FLASHBACK FM, Energy, manuell angefordert …).
 
 Reiner Melde-/Report-Dienst der `charts-*`-Familie (wie
 [`charts-watchdog`](../charts-watchdog) und [`charts-dashboard`](../charts-dashboard)) –
@@ -22,7 +22,7 @@ charts-digest  ──liest Log, filtert auf 24 h, gruppiert──────┘
 ```
 
 1. `charts-import` schreibt bei **jedem** einsortierten Song eine Zeile ins
-   Import-Log (`.charts-imported-log.jsonl` im Charts-Ordner):
+   Import-Log (`.charts-imported-log.jsonl` im State-Ordner):
    `{ts, source, artist, title}`.
 2. `charts-digest` wartet bis zum Zielzeitpunkt (Default **09:00**), liest das
    Log, filtert auf das Rückblick-Fenster (Default **24 h** = Vortag) und
@@ -48,6 +48,16 @@ docker exec charts-digest python -m app.main --now
 ```
 
 ## Aufbau der Pushover-Meldung
+
+Download, Import und Tagesbericht verwenden dieselben lesbaren Herkunftslabels,
+etwa **FLASHBACK FM + Weihnachten-Pop**. Das bedeutet: derselbe Song wurde von
+beiden Listen angefordert, nicht dass die Playlists vereinigt wurden. Energy-
+Kanalnamen werden aus den mitgeführten Labels übernommen; ein Song aus mehreren
+Kanälen erscheint einmal mit allen Namen. Alte Einträge ohne Kanalherkunft
+bleiben **Energy**. Die Kopfzeile zählt **Herkunftsgruppen**, nicht unabhängige
+Anbieter; kombinierte Quellen sind eine eigene Gruppe. Gespeicherte Quellen
+werden nicht umgeschrieben, fertige Playlist-Mitgliedschaft wird nicht behauptet.
+Energy und der Kanalname werden mit einem Punkt getrennt, z. B. **Energy · Energy 10s**.
 
 Eine Quellenübersicht ist durch eine Leerzeile von Zeitraum und Anzahl getrennt.
 
@@ -78,7 +88,7 @@ Die ersten Zeilen der Meldung sind eine **Übersicht** mit jeder Quelle und ihre
 | `DIGEST_LOG_RETENTION_DAYS` | `7` | Import-Log-Einträge älter als so viele Tage werden beim Lauf verworfen. |
 | `DIGEST_RUN_ON_START` | `0` | Beim Container-Start sofort eine Zusammenfassung senden (nur zum Testen). |
 | `PUSHOVER_TOKEN` / `PUSHOVER_USER` | – | Pushover-Zugang (ohne bleibt der Dienst still, nur Log). |
-| `PUSHOVER_DEVICE` | – | Optionales Zielgerät (kommagetrennt möglich). |
+| `PUSHOVER_DEVICE_DIGEST` | – | Zielgeräte in der zentralen `.env`, kommagetrennt. Leer = keine Meldung. Kein globaler Rückfall; Gerätevalidierung muss erfolgreich sein. |
 | `PUSHOVER_SOUND` | `magic` | Benachrichtigungston für die Tages-Zusammenfassung. Gültige Pushover-Töne: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= still), `vibrate`. Leer = Account-Default. Über `PUSHOVER_SOUND_DIGEST` in der `compose.yml` überschreibbar. |
 
 > **Pushover einrichten (optional).** Benachrichtigungen sind komplett optional –
@@ -108,7 +118,7 @@ Nutzt dieselben kopierten Bausteine wie die Schwester-Dienste
 
 | Host-Pfad | Zweck |
 |-----------|-------|
-| `/volume2/music/Charts` | Import-Log (`.charts-imported-log.jsonl`) + Status (`.charts-status/`) |
+| `charts-stack/state` | Import-Log (`.charts-imported-log.jsonl`) + Status (`.charts-status/`) |
 
 Es wird **kein** Music-Ordner gemountet – der Dienst liest nur das Log.
 

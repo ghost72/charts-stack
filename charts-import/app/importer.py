@@ -38,7 +38,7 @@ _YEAR_MAP_FILE = yearmap.YEAR_MAP_FILE
 # actually-filed song {ts, source, artist, title}. Append-only; charts-digest
 # reads it and filters to the time window. Sits in the shared charts folder
 # that charts-digest also sees.
-_IMPORT_LOG_FILE = os.path.join(config.DOWNLOADS_DIR, ".charts-imported-log.jsonl")
+_IMPORT_LOG_FILE = os.path.join(config.CHARTS_STATE_DIR, ".charts-imported-log.jsonl")
 
 
 def _append_import_log(source: str, artist: str, title: str) -> None:
@@ -538,7 +538,7 @@ def import_downloads() -> "tuple[list[tuple[str, str, str, str, str, str]], list
     """
     if not os.path.isdir(config.DOWNLOADS_DIR):
         logger.warning(t("import.scan.no_downloads_dir", path=config.DOWNLOADS_DIR))
-        return [], []
+        return [], [], []
 
     # Load the manifest fresh at the start of every run (charts-download updates
     # it between runs).
@@ -547,7 +547,7 @@ def import_downloads() -> "tuple[list[tuple[str, str, str, str, str, str]], list
     # (Deezer/MB caps). Cache hits never consume budget.
     resolve.reset_run_budget()
 
-    imported: list[tuple[str, str]] = []
+    imported: list[tuple[str, str, str, str, str, str]] = []
     rejected: list[dict] = []
     flagged_upper: list[tuple[str, str]] = []   # UPPERCASE, unresolvable by Deezer
     skipped_no_manifest = 0
@@ -612,6 +612,11 @@ def import_downloads() -> "tuple[list[tuple[str, str, str, str, str, str]], list
             existing = target  # marks "present" (path only symbolic)
 
         if existing and os.path.isfile(existing):
+            if not want_replace:
+                logger.info(t("import.upgrade.already_present", artist=artist,
+                              title=title,
+                              path=os.path.relpath(existing, config.MUSIC_DIR)))
+                continue
             old_br = _read_bitrate(existing)
             new_br = _read_bitrate(src)
             # Quality comparison via the REAL frequency cutoff (not just the
@@ -621,7 +626,7 @@ def import_downloads() -> "tuple[list[tuple[str, str, str, str, str, str]], list
             # (higher cutoff) is detected even if both claim the same bitrate.
             old_q = quality.quality_key(existing, old_br)
             new_q = quality.quality_key(src, new_br)
-            if want_replace and new_q > old_q:
+            if new_q > old_q:
                 # QUALITY UPGRADE: old version to trash, new one in ITS place
                 # (same folder/name) so no duplicate arises.
                 logger.info(t("import.upgrade.replacing", artist=artist, title=title,
@@ -644,18 +649,14 @@ def import_downloads() -> "tuple[list[tuple[str, str, str, str, str, str]], list
                 # re-correction floor below never leaves the replacement worse
                 # than before (Decision 5). Fail-open to ("","").
                 old_year, old_album = tags.read_existing_year_album(existing)
-                _trash(existing)             # move the old version aside
+                if not _trash(existing):
+                    continue
                 is_upgrade = True            # skip _unique_target
                 # the new file is copied to `target` further below
             else:
-                if want_replace:
-                    logger.info(t("import.upgrade.not_better", artist=artist,
-                                  title=title, old_q=f"{old_q:.0f}",
-                                  new_q=f"{new_q:.0f}"))
-                else:
-                    logger.info(t("import.upgrade.already_present", artist=artist,
-                                  title=title,
-                                  path=os.path.relpath(existing, config.MUSIC_DIR)))
+                logger.info(t("import.upgrade.not_better", artist=artist,
+                              title=title, old_q=f"{old_q:.0f}",
+                              new_q=f"{new_q:.0f}"))
                 continue
         elif _song_already_present(target):
             logger.debug(t("import.upgrade.already_in_library", path=src))

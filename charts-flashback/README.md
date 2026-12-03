@@ -2,6 +2,15 @@
 
 # charts-flashback
 
+Gültige globale Song-Zuordnungen aus [charts-config](../charts-config) zählen
+bei neuen Beobachtungen als vorhanden. Ältere Fehllisten werden nicht
+nachträglich umgeschrieben; charts-download berücksichtigt die Zuordnung auch
+dort. Ungültige Ziele fallen auf normales Matching zurück.
+
+`PUSHOVER_DEVICE_FLASHBACK` in der zentralen `.env` enthält die Zielgeräte,
+kommagetrennt. Leer = keine Nachricht, ohne globalen Rückfall.
+Gerätevalidierung muss vor dem Versand erfolgreich sein.
+
 Nachlade-Dienst, der die Musik-Rotation von **FLASHBACK FM** anzapft und deine
 Library damit wachsen lässt. Er liest die „zuletzt gespielt"-Liste des
 **Live-Hauptstreams** (spielt alle Dekaden gemischt) über die öffentliche
@@ -162,9 +171,9 @@ Nutzt bewusst dieselben (kopierten) Bausteine wie die Schwester-Dienste
 | Host-Pfad | Zweck |
 |-----------|-------|
 | `/volume2/music/Music` | Library (gescannt, **read-only** gemountet) |
-| `/volume2/music/Charts` | `missing-flashback.txt`, Jahr-Map, State, Caches |
+| `charts-stack/state` | `missing-flashback.txt`, Jahr-Map, State, Caches |
 
-State-, Map- und Cache-Dateien (im Charts-Ordner):
+State-, Map- und Cache-Dateien (im State-Ordner):
 `.charts-flashback-state.json` (schon gesehene Songs),
 `.charts-flashback-years.json` (Jahr-Map, von charts-import gelesen),
 `.charts-flashback-mbcache.json` (MusicBrainz-Jahr-Cache),

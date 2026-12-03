@@ -119,7 +119,14 @@ def _fetch_deezer_feed(feed, client: httpx.Client, *, strict: bool = False) -> l
         if strict and any(
             not isinstance(item, dict) or not isinstance(item.get("artist"), dict)
             or not isinstance(item["artist"].get("name"), str)
+            or not item["artist"]["name"].strip()
             or not isinstance(item.get("title_short") or item.get("title"), str)
+            or not (item.get("title_short") or item.get("title")).strip()
+            or (item.get("contributors") is not None
+                and (not isinstance(item["contributors"], list)
+                     or any(isinstance(c, dict) and c.get("name") is not None
+                            and not isinstance(c["name"], str)
+                            for c in item["contributors"])))
             for item in items
         ):
             raise ValueError(f"Invalid Deezer {feed_type} track for {feed_id}")
@@ -139,16 +146,23 @@ def _fetch_deezer_feed(feed, client: httpx.Client, *, strict: bool = False) -> l
 
 def fetch_genre_chart(genre_id: str, limit: int) -> list[ChartTrack]:
     """Read one genre chart strictly, without local tags or artist-scene filters."""
-    feed = config.Feed("deezer", limit, deezer_type="chart", source=genre_id)
+    return fetch_playlist_source("chart", genre_id, limit)
+
+
+def fetch_playlist_source(kind: str, source_id: str, limit: int) -> list[ChartTrack]:
+    """Read a genre chart or public playlist without accepting partial failures."""
+    if kind not in ("chart", "playlist"):
+        raise ValueError(f"Invalid Deezer source type: {kind}")
+    feed = config.Feed("deezer", limit, deezer_type=kind, source=source_id)
     with httpx.Client(timeout=30.0, headers={"User-Agent": "charts-sync/1.0"},
                       follow_redirects=True) as client:
         tracks = _fetch_deezer_feed(feed, client, strict=True)
     if not tracks:
-        raise ValueError(f"Deezer genre chart {genre_id} returned no usable tracks")
+        raise ValueError(f"Deezer {kind} {source_id} returned no usable tracks")
     unique = {}
     for track in tracks:
         if any("\n" in value or "\r" in value for value in (track.artist, track.title)):
-            raise ValueError(f"Invalid multiline metadata in Deezer genre chart {genre_id}")
+            raise ValueError(f"Invalid multiline metadata in Deezer {kind} {source_id}")
         unique.setdefault(_merge_key(track), track)
     result = list(unique.values())[:limit]
     for position, track in enumerate(result, 1):
@@ -306,7 +320,7 @@ def fetch_chart(chart_source) -> list[ChartTrack]:
     }
     chart_source.scene_download_tracks = []
     chart_source.scene_complete = True
-    downloads = artist_catalog.manual_scene_downloads(selection) if selection else {}
+    downloads = artist_catalog.scene_download_limits(selection) if selection else {}
     download_tracks = []
     configured_active = chart_source.active_feeds
     manual_feeds = (

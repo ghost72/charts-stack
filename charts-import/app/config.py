@@ -37,6 +37,7 @@ def _get_float(name: str, default: float) -> float:
 #                (Music/<Artist>/<Album>/<Track>).
 DOWNLOADS_DIR = os.environ.get("DOWNLOADS_DIR", "/downloads")
 MUSIC_DIR = os.environ.get("MUSIC_DIR", "/music/Music")
+CHARTS_STATE_DIR = os.environ.get("CHARTS_STATE_DIR", DOWNLOADS_DIR)
 # Directory where charts-sync puts the playlist .m3u files (charts.m3u,
 # mundart.m3u, 80er-90er.m3u). Used by the backfill to restrict --fix-broken
 # to ONLY the chart songs (playlist entries) so the rest of your (Lidarr)
@@ -46,30 +47,28 @@ PLAYLIST_DIR = os.environ.get("PLAYLIST_DIR", MUSIC_DIR)
 # Manifest from charts-download: maps downloaded files to the CLEAN chart
 # metadata (artist/title). Preferred and written into the file tags so songs do
 # not land as "Unknown Album" and can be matched correctly by charts-sync.
-# IMPORTANT: charts-download writes it to /charts/.charts-manifest.json.
-# charts-import sees the same folder (physically /volume2/music/Charts) as
-# DOWNLOADS_DIR (/music/Charts) - so the manifest sits here by default under
-# DOWNLOADS_DIR/.charts-manifest.json.
+# The state directory must resolve to the same physical location as the other
+# services' manifest. Without CHARTS_STATE_DIR, retain the legacy layout.
 MANIFEST_FILE = os.environ.get(
-    "MANIFEST_FILE", os.path.join(DOWNLOADS_DIR, ".charts-manifest.json")
+    "MANIFEST_FILE", os.path.join(CHARTS_STATE_DIR, ".charts-manifest.json")
 )
 
 # Signal file with which charts-import triggers charts-sync after an import so
 # the playlist is updated immediately (instead of only on the next 12h run).
 # Sits in the shared charts folder (that charts-sync also sees).
 RESYNC_SIGNAL = os.environ.get(
-    "RESYNC_SIGNAL", os.path.join(DOWNLOADS_DIR, ".resync-requested")
+    "RESYNC_SIGNAL", os.path.join(CHARTS_STATE_DIR, ".resync-requested")
 )
 
 # Dedicated signal file dropped when a HITPARADE-relevant song is imported, so
 # charts-hitparade re-renders hitparade.m3u promptly instead of only on the next
-# Sunday run. Based on DOWNLOADS_DIR (charts-import has no CHARTS_DIR) so it
-# resolves to the SAME host file as charts-hitparade's CHARTS_DIR-based
+# Sunday run. The state directory must resolve to the same host directory as
+# charts-hitparade's CHARTS_DIR-based
 # HITPARADE_RESYNC_SIGNAL. Separate from RESYNC_SIGNAL so each consumer owns and
 # clears its own file (no clear-race).
 HITPARADE_RESYNC_SIGNAL = os.environ.get(
     "HITPARADE_RESYNC_SIGNAL",
-    os.path.join(DOWNLOADS_DIR, ".hitparade-resync-requested"),
+    os.path.join(CHARTS_STATE_DIR, ".hitparade-resync-requested"),
 )
 # Source label whose MEMBERSHIP in a "+"-joined source string (e.g.
 # "charts+hitparade") marks an import as hitparade-relevant. Tested per part,
@@ -80,7 +79,7 @@ HITPARADE_SOURCE_LABEL = os.environ.get("HITPARADE_SOURCE_LABEL", "hitparade")
 # charts-download loads them again (and ideally better). Sits in the same
 # shared charts folder. Set empty to disable the release.
 DOWNLOAD_STATE_FILE = os.environ.get(
-    "DOWNLOAD_STATE_FILE", os.path.join(DOWNLOADS_DIR, ".charts-download-state.json")
+    "DOWNLOAD_STATE_FILE", os.path.join(CHARTS_STATE_DIR, ".charts-download-state.json")
 )
 
 # --- Import behavior ---
@@ -196,8 +195,8 @@ YEAR_BACKFILL_MAX_TRIES = _get_int("YEAR_BACKFILL_MAX_TRIES", 6)
 # (marked by a durable TXXX:CHARTS_SOURCE=youtube frame) may be replaced by the
 # resolver's real release year. Shares BACKFILL_INTERVAL_HOURS, the Deezer/MB
 # live-lookup caps and BACKFILL_SLEEP_MS with the other passes; remembers its
-# progress in MUSIC_DIR/.charts-metadata-backfill-state.json so a file is not
-# re-queried every pass.
+# progress in CHARTS_STATE_DIR when configured, otherwise MUSIC_DIR, so a file
+# is not re-queried every pass.
 # Master switch for the periodic pass (0 = the pass is a no-op; the one-shot
 # scripts still work).
 METADATA_BACKFILL_ENABLED = _get_bool("METADATA_BACKFILL_ENABLED", True)
@@ -227,7 +226,7 @@ MB_SCORE_MIN = _get_int("MB_SCORE_MIN", 90)
 # Import-OWNED year cache (misses too); NOT shared with charts-energy's cache to
 # avoid cross-service write races on one JSON file. A plain constant so the
 # copied _load_cache/_save_cache work unedited.
-MB_CACHE_FILE = os.path.join(DOWNLOADS_DIR, ".charts-import-mbcache.json")
+MB_CACHE_FILE = os.path.join(CHARTS_STATE_DIR, ".charts-import-mbcache.json")
 
 # --- Import-time metadata resolver (Deezer -> MusicBrainz) ---
 # At import time charts-import resolves the release year + a real (non-
@@ -255,6 +254,7 @@ AUDIO_EXTENSIONS = {
 }
 
 # --- Gatekeeper / quality control ---
+MIN_BITRATE = _get_int("MIN_BITRATE", 256)
 # Files that fail this check are NOT filed into the library but moved to
 # REJECTED_DIR (quarantine). This way no junk lands in the library, no matter
 # where the file comes from (download, back catalog, manual). The song stays in
@@ -302,11 +302,10 @@ MIN_DURATION_SECONDS = _get_int("MIN_DURATION_SECONDS", 90)
 # UPPERCASE/suspicious (flashback raw values that slipped through). Central last
 # resort so an UPPERCASE name NEVER reaches the library.
 DEEZER_CANONICAL_ENABLED = _get_bool("DEEZER_CANONICAL_ENABLED", True)
-# Cache (artist|title -> [artist, title], also misses). Sits in the shared
-# charts folder (= DOWNLOADS_DIR), shareable with charts-flashback.
+# Cache (artist|title -> [artist, title], also misses), shared with flashback.
 DEEZER_CACHE_FILE = os.environ.get(
     "DEEZER_CACHE_FILE",
-    os.path.join(DOWNLOADS_DIR, ".charts-flashback-deezer-cache.json"),
+    os.path.join(CHARTS_STATE_DIR, ".charts-flashback-deezer-cache.json"),
 )
 # Minimum similarity (0-100) of a Deezer hit; asymmetric loosening via
 # STRONG/RELAX (see deezer._passes). Conservative -> no mismatches.
@@ -371,12 +370,9 @@ REJECTED_DIR = os.environ.get(
     "REJECTED_DIR", os.path.join(DOWNLOADS_DIR, "_rejected")
 )
 
-# Quarantine retention: rejected files in REJECTED_DIR are deleted
-# automatically when they are older than this many days. Without this rule the
-# quarantine grows unbounded (it is exempt from the KEEP_LATEST cleanup). The
-# affected song is reloaded better/anew anyway, the discarded file is not
-# needed. 0 = never delete (empty manually).
-REJECTED_RETENTION_DAYS = _get_int("REJECTED_RETENTION_DAYS", 14)
+# Unmatched quarantine audio is moved to the trash after this many tracked days.
+# Zero disables only the age-based move, not confirmed-replacement cleanup.
+REJECTED_RETENTION_DAYS = _get_int("REJECTED_RETENTION_DAYS", 90)
 
 # Reject if no usable artist can be determined (empty / "Unknown Artist").
 # Album is deliberately NOT checked, since chart singles often have no album.
@@ -413,6 +409,8 @@ PUSHOVER_USER = os.environ.get("PUSHOVER_USER", "").strip()
 # Mute Pushover globally for this service (without deleting token/user).
 PUSHOVER_ENABLED = os.environ.get("PUSHOVER_ENABLED", "1") == "1"
 PUSHOVER_DEVICE = os.environ.get("PUSHOVER_DEVICE", "").strip()
+PUSHOVER_SONGREQUEST_ENABLED = os.environ.get("PUSHOVER_SONGREQUEST_ENABLED", "1") == "1"
+PUSHOVER_DEVICE_SONGREQUEST = os.environ.get("PUSHOVER_DEVICE_SONGREQUEST", "").strip()
 # Cache duration (seconds) for the device list fetched from the Pushover
 # account. The PUSHOVER_DEVICE list is filtered against it before sending, so
 # an invalid/disabled device name does not trigger Pushover's "send to all"

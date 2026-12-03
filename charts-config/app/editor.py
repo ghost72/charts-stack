@@ -108,12 +108,12 @@ def _norm_field(name: str, value: str) -> str:
 
 # --- search + load ----------------------------------------------------------
 
-def search(q: str, limit: int = 20) -> list[dict]:
+def search(q: str, limit: int = 20, *, exclude_samplers: bool = False) -> list[dict]:
     """
     Autocomplete search delegating to library.search, then classify origin only
     for the returned (<= limit) paths. Fail-open: returns [] on any failure.
     """
-    results = library.search(q, limit)
+    results = library.search(q, limit, exclude_samplers=exclude_samplers)
     if not results:
         return []
     entries = manifest.load_entries(config.MANIFEST_FILE)
@@ -444,8 +444,9 @@ def _find_manifest_keys(base: str, real: str) -> list:
 
 
 def _charts_dir() -> str:
-    """The download dir: the directory that holds the manifest file."""
-    return os.path.realpath(os.path.dirname(os.path.abspath(config.MANIFEST_FILE)))
+    """The download directory containing the original source files."""
+    path = config.DOWNLOADS_DIR or os.path.dirname(config.MANIFEST_FILE)
+    return os.path.realpath(os.path.abspath(path))
 
 
 def _move_across(src: str, dst: str) -> None:

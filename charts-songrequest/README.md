@@ -7,9 +7,18 @@ eingeben → der Song wird in slskd gesucht, das beste **MP3 ≥ 256 kbps** gela
 und automatisch in die Library einsortiert. Kein Datei-Verschieben, kein
 Terminal – ideal auch von unterwegs (hinter dem Reverse Proxy).
 
+Eingaben und native Dateiauswahl verwenden das dunkle Theme; Tastaturfokus
+bleibt sichtbar. Der Dateiauswahl-Button passt zum vorhandenen violetten Stil.
+Anfrage-, Upload- und YouTube-Abläufe bleiben unverändert.
+
 Vierter Dienst der `charts-*`-Familie neben
 [`charts-sync`](../charts-sync), [`charts-download`](../charts-download) und
 [`charts-import`](../charts-import).
+
+Manuelle Suchen verwenden ebenfalls den sicheren
+[slskd-Suchabschluss](../slskd/README.md#suchabschluss-und-fehlerdiagnose).
+Unbestätigte Ergebnisse werden nicht als „nicht gefunden“ ausgegeben und
+laufende Suchdatensätze nicht gelöscht; der Auftrag meldet einen Fehler.
 
 ---
 
@@ -172,12 +181,14 @@ Haupt-README. Nur diesen Dienst neu starten/bauen:
 | `EXCLUDE_KEYWORDS`  | *(Standardliste)* | Nur Originalversionen (keine Remixe/Live/Lyrics …). `off`/`none` = aus. |
 | `REJECT_COMPILATIONS`| `1` | Sampler/Compilations ablehnen (echte Single/Album-Version bevorzugen). |
 | `MANIFEST_FILE`     | `/charts/.charts-manifest.json` | **Muss dieselbe Datei sein wie bei charts-import/-download.** |
+| `DOWNLOADS_DIR`     | `/downloads` in Compose | Ziel für manuelle Uploads; getrennt vom gemeinsamen State. |
 | `MANUAL_SOURCE_LABEL`| `manuell` | Label in der charts-import-Meldung. |
 | `SONGREQUEST_PORT`  | `5056` | Web-UI-Port. |
 | `PUID` / `PGID`     | `1027` / `100` | User/Gruppe (youruser:users). |
 | `PUSHOVER_*`        | *(leer)* | Pushover-Account (Token/User). charts-songrequest sendet selbst nichts mehr; die Verfügbarkeits-Meldung kommt von charts-import. |
 | `USER_PUSHOVER_DEVICES` | *(leer)* | Pushover-Gerät pro Benutzer (`user1:Gerät1,user2:Gerät2`), matcht auf den Login-Namen. Nur gelistete User bekommen die Verfügbarkeits-Meldung an ihr Gerät. Nicht gelistet = keine Meldung. |
-| `PUSHOVER_DEVICE`   | *(leer)* | Optional: Ziel-Gerät. Mehrere Geräte kommagetrennt möglich (z.B. `iPhone-Max,Tablet-Anna`) — es wird pro Gerät eine eigene Nachricht gesendet. Alle Geräte gehören zum selben Pushover-Account. Leeres Feld = Zustellung an alle Geräte des Accounts. Ungültige/deaktivierte Gerätenamen werden vor dem Senden automatisch entfernt — sonst stellt Pushover einen unbekannten Namen ersatzweise an **alle** Geräte zu (Doppel-Push). |
+| `PUSHOVER_DEVICE_SONGREQUEST` | *(leer)* | Erlaubte Zielgeräte, kommagetrennt. `charts-import` sendet nur an Benutzerziele aus dem Manifest, die auch in dieser Liste stehen. Leer = keine Verfügbarkeitsmeldung. Weiterhin ist `USER_PUSHOVER_DEVICES` für die Benutzerzuordnung erforderlich. |
+| `PUSHOVER_SONGREQUEST_ENABLED` | `1` | Schaltet Verfügbarkeitsmeldungen separat von Import-Sammelmeldungen. Änderungen dieser beiden Optionen erfordern eine Neuerstellung von `charts-import`; Benutzerzuordnungen erfordern `charts-songrequest`. |
 | `PUSHOVER_SOUND` | `magic` | Benachrichtigungston (Code-Default). **Hinweis:** aktuell wirkungslos — charts-songrequest sendet selbst **keine** Pushover-Meldung; die Verfügbarkeits-Meldung („🎵 Dein Song ist da!") kommt von **charts-import** und nutzt dort `PUSHOVER_SOUND_MANUAL` (= `magic`). Die Variable bleibt der Einheitlichkeit halber vorhanden und greift erst, falls songrequest später selbst sendet. Gültige Pushover-Töne: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= still), `vibrate`. Über `PUSHOVER_SOUND_SONGREQUEST` in der `compose.yml` überschreibbar. |
 | `PUSHOVER_DEVICES_TTL` | `3600` | Optional: Cache-Dauer (Sekunden) für die zum Filtern geladene Geräteliste des Accounts. |
 

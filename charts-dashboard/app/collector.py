@@ -171,7 +171,7 @@ def _external_status() -> dict:
         return _ext_cache
 
     # ListenBrainz: /1/validate-token WITHOUT a token -> HTTP 400 = reachable.
-    # Hence NO raise_for_status(): ok=True as soon as any response came back.
+    # Expected 200/400 responses are reachable; server failures are not healthy.
     # follow_redirects=True: ListenBrainz redirects its endpoints via 308 to the
     # URL with a trailing slash; without following, the check lands on the
     # redirect instead of the real validate-token response (green, but only
@@ -180,10 +180,11 @@ def _external_status() -> dict:
     try:
         r = httpx.get("https://api.listenbrainz.org/1/validate-token", timeout=8,
                       follow_redirects=True)
-        lb["ok"] = True
+        lb["ok"] = r.status_code in (200, 400)
         # No detail on success: the UI already shows "reachable" as the status
         # line. Only fill detail if it says something additional.
-        lb["detail"] = ""
+        lb["detail"] = "" if lb["ok"] else i18n.t(
+            "dashboard.conn.http_error", code=r.status_code)
     except Exception as e:
         lb["detail"] = i18n.t("dashboard.conn.unreachable",
                               err=e.__class__.__name__)
@@ -253,7 +254,7 @@ def _external_status() -> dict:
     else:
         apple["detail"] = i18n.t("dashboard.conn.not_in_use")
 
-    # iTunes/Apple: INFO only, NEVER coupled to the red logic. 429/403 =
+    # iTunes/Apple: cover helper. 429/403 =
     # throttled, not dead -> still ok=True (reachable), detail distinguishes.
     it = {"ok": False, "detail": ""}
     try:
@@ -574,7 +575,7 @@ def _dir_stats() -> dict:
     if _stats_cache is not None and (now - _stats_ts) < _STATS_TTL:
         return _stats_cache
 
-    charts = config.CHARTS_DIR
+    charts = config.DOWNLOADS_DIR or config.CHARTS_DIR
     rejected = os.path.join(charts, "_rejected")
     charts_files, charts_bytes = _walk_count_bytes(charts)
     rejected_files, rejected_bytes = _walk_count_bytes(rejected)
@@ -855,7 +856,7 @@ def _inflight_snapshots() -> dict:
     missing["available"] = bool(paths)
 
     # Panel 3: quarantine files (an empty quarantine is a valid, good state).
-    rejected_dir = os.path.join(config.CHARTS_DIR, "_rejected")
+    rejected_dir = os.path.join(config.DOWNLOADS_DIR or config.CHARTS_DIR, "_rejected")
     count, preview = _inflight_rejected_entries(
         rejected_dir, config.INFLIGHT_REJECTED_PREVIEW_N)
     rejected = {"count": count, "preview": preview,

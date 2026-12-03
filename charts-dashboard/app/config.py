@@ -25,13 +25,13 @@ def _get_bool(name: str, default: bool) -> bool:
 
 # --- Status files (written by the charts services) ---
 # Directory with the <service>.json status files. Points to the same physical
-# folder as STATUS_DIR of the other services (/volume2/music/Charts/
-# .charts-status), mounted read-only here.
+# folder as STATUS_DIR of the other services, mounted read-only here.
 STATUS_DIR = os.environ.get("STATUS_DIR", "/charts/.charts-status")
 
 # --- Folders for the storage/inventory display (read-only) ---
 CHARTS_DIR = os.environ.get("CHARTS_DIR", "/charts")
 MUSIC_DIR = os.environ.get("MUSIC_DIR", "/music/Music")
+DOWNLOADS_DIR = os.environ.get("DOWNLOADS_DIR", "")
 
 # --- Which containers are monitored (Docker status) ---
 WATCH_CONTAINERS = os.environ.get(

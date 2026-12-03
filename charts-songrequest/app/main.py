@@ -216,7 +216,7 @@ async def login_page(error: str = ""):
 <meta name="theme-color" content="#7b4397">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="{t("songrequest.ui.apple_title")}">
-<link rel="stylesheet" href="/static/style.css"></head>
+<link rel="stylesheet" href="/static/style.css?v=songrequest2"></head>
 <body><div class="card"><div class="logo">🎵</div><h1>{t("songrequest.ui.heading")}</h1>
 <div class="subtitle">{t("songrequest.ui.login_subtitle")}</div>
 <form method="post" action="/login">
@@ -515,7 +515,7 @@ def _promote_upload(staged_path: str, artist: str, title: str,
                     accept_anyway: bool = False,
                     source: str = "upload") -> str:
     """
-    Move a validated staged file into the /charts drop folder under a
+    Move a validated staged file into the downloads folder under a
     collision-free "<artist> - <title>.mp3" basename and write the manifest
     entry. Returns the final basename. source labels the origin in the manifest
     (default "upload"; "youtube" for the YouTube tab). accept_anyway=True is
@@ -527,7 +527,7 @@ def _promote_upload(staged_path: str, artist: str, title: str,
     path, so it is also where the "manifest artist is never empty" invariant
     lives.
     """
-    charts_dir = os.path.dirname(config.MANIFEST_FILE)
+    charts_dir = config.DOWNLOADS_DIR or os.path.dirname(config.MANIFEST_FILE)
     os.makedirs(charts_dir, exist_ok=True)
     # Canonicalize the STORED name via Deezer (raw fallback). The library-first
     # find_existing check already ran on the RAW input in the callers, so this

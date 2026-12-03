@@ -8,7 +8,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 
-from . import config, playlist_rules
+from . import config, playlist_mix, playlist_rules
 
 DEFAULT_SCENE = "My artists"
 MAX_MANUAL_ARTISTS = 50
@@ -138,6 +138,7 @@ def load_selection() -> dict:
                    or not playlist_rules.valid_name(value, 100)
                    for name, value in pending.items())
             or not playlist_rules.valid_genre_rules(data.get("genre_playlists", {}))
+            or not playlist_mix.valid_mix_names(data.get("mix_playlists", []))
             or not isinstance(scene_files, dict)
             or any(not _SCENE_FILE_RE.fullmatch(name) or not clean_name(value)
                    or clean_name(value) != value or len(value) > 80
@@ -371,14 +372,18 @@ def blocked_scene_filenames(selection: dict) -> dict[str, str]:
     return result
 
 
-def manual_scene_downloads(selection: dict) -> dict[str, dict[str, int]]:
+def scene_download_limits(selection: dict) -> dict[str, dict[str, int]]:
     """Return the opted-in scene limits for each eligible Deezer artist."""
     scenes = configured_scenes(selection)
     limits = {normalize_name(scene): limit
               for scene, limit in selection.get("scene_downloads", {}).items()}
+    if config.CHARTS_SCENE_AUTO_DOWNLOAD_ENABLED:
+        for scene in scenes:
+            limits.setdefault(scene, 50)
     result: dict[str, dict[str, int]] = {}
     for item in selection["artists"].values():
-        if not (item.get("manual") and item.get("enabled") and item.get("deezer_id")):
+        if not (item.get("enabled") and item.get("deezer_id")
+                and (config.CHARTS_SCENE_AUTO_DOWNLOAD_ENABLED or item.get("manual"))):
             continue
         for scene in _scene_names(item):
             key = normalize_name(scene)
@@ -390,7 +395,7 @@ def manual_scene_downloads(selection: dict) -> dict[str, dict[str, int]]:
 def manual_scene_feeds(selection: dict, existing_ids: set[str],
                        downloads: dict[str, dict[str, int]] | None = None) -> list:
     scenes = configured_scenes(selection)
-    downloads = downloads if downloads is not None else manual_scene_downloads(selection)
+    downloads = downloads if downloads is not None else scene_download_limits(selection)
     ids = {item["deezer_id"] for item in selection["artists"].values()
            if item.get("manual") and item.get("enabled") and item.get("deezer_id")
            and any(normalize_name(scene) in scenes for scene in _scene_names(item))}

@@ -101,7 +101,7 @@ async def login_page(error: str = ""):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{i18n.t("dashboard.login.doc_title")}</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css"></head>
+<link rel="stylesheet" href="/static/style.css?v=flow26"></head>
 <body class="login"><div class="card">
 <h1>{i18n.t("dashboard.login.heading")}</h1><div class="sub">{i18n.t("dashboard.login.prompt")}</div>
 <form method="post" action="/login">

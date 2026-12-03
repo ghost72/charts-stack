@@ -11,14 +11,30 @@ Important for Navidrome:
     relative to the music root directory (recommended by Navidrome).
 """
 
+import json
 import logging
 import os
 from datetime import datetime
 
-from . import config
+from . import config, playlist_mix
 from .i18n import t
 
 logger = logging.getLogger(__name__)
+
+
+def mixed_playlists() -> list[str]:
+    path = os.path.join(config.CHARTS_DIR, ".charts-artist-selection.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
+        return []
+    if not isinstance(data, dict) or data.get("version") != 1:
+        raise ValueError("Invalid artist selection for playlist mixing")
+    names = data.get("mix_playlists", [])
+    if not playlist_mix.valid_mix_names(names):
+        raise ValueError("Invalid playlist mixing selection")
+    return names
 
 
 def _relative_to_music(path: str) -> str:
@@ -33,7 +49,7 @@ def _relative_to_music(path: str) -> str:
 
 
 def write_playlist(matched: list[tuple[int, str, str, str]],
-                   file_name: str, display_title: str) -> str:
+                   file_name: str, display_title: str, *, mix: bool = False) -> str:
     """
     Write the M3U playlist.
 
@@ -52,7 +68,8 @@ def write_playlist(matched: list[tuple[int, str, str, str]],
     title = display_title.replace("{date}", datetime.now().strftime("%d.%m.%Y"))
     lines.append(f"#PLAYLIST:{title}")
 
-    for _position, artist, track_title, path in matched:
+    for _position, artist, track_title, path in (
+            playlist_mix.mix_by_artist(matched) if mix else matched):
         rel = _relative_to_music(path)
         lines.append(f"#EXTINF:-1,{artist} - {track_title}")
         lines.append(rel)
@@ -70,12 +87,14 @@ def write_playlist(matched: list[tuple[int, str, str, str]],
     return playlist_path
 
 
-def write_missing(missing: list[tuple[int, str, str]], file_name: str) -> str:
+def write_missing(missing: list[tuple[int, str, str]], file_name: str,
+                  channels: "list[str] | None" = None) -> str:
     """
     Write the list of missing chart songs.
 
     missing:   list of (position, artist, title).
     file_name: file name of the missing list (in CHARTS_DIR).
+    channels: optional origin names, written as per-song JSON comments.
     Returns:   path of the written file.
     """
     os.makedirs(config.CHARTS_DIR, exist_ok=True)
@@ -87,7 +106,11 @@ def write_missing(missing: list[tuple[int, str, str]], file_name: str) -> str:
     # same file as before.
     header = t("playlist.missing_file.header",
                date=datetime.now().strftime("%d.%m.%Y %H:%M")).split("\n")
-    body = [f"{pos:>3}. {artist} - {title}" for pos, artist, title in missing]
+    body = []
+    for pos, artist, title in missing:
+        if channels:
+            body.append("#ENERGY_CHANNELS: " + json.dumps(channels, ensure_ascii=False))
+        body.append(f"{pos:>3}. {artist} - {title}")
     content = "\n".join(header + body) + "\n"
 
     tmp_path = missing_path + ".tmp"

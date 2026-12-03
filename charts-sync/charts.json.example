@@ -13,7 +13,7 @@
   },
   {
     "name": "mundart.m3u",
-    "title": "Schweizer Mundart",
+    "title": "Schweizer Musik 🇨🇭",
     "missing": "missing-mundart.txt",
     "exclude_artists": ["Nemo", "Trauffer"],
     "sources": [

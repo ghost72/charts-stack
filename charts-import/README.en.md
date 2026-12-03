@@ -2,6 +2,14 @@
 
 # charts-import
 
+Lidarr integration loads the artist inventory once per import batch. New
+artists require an exact normalized name match, never an arbitrary first lookup
+result. An existing `foreignArtistId` is reused, not added again. Joint credits
+are not blindly split on `&`/`feat.`; unsafe matches are skipped with a log entry.
+Resync signals are written **before** optional notifications/Lidarr calls so
+their timeouts do not delay playlist refreshes. Import and cleanup time remain
+unchanged.
+
 Automatically sorts the chart songs downloaded by **slskd** into the
 **Navidrome library** and cleans up the download folder again after a certain
 time.
@@ -18,8 +26,8 @@ cleaning up is a separate, independent service.
 
 `charts-import` is part of a chain of three services that together fully
 automate the chart workflow. Each runs as its own container with its own
-interval and its own `.env`. The coupling happens exclusively via shared folders
-(`/volume2/music/Charts`, `/volume2/music/Music`). The family is complemented by
+interval and the shared Compose `.env`. They share project state and the music
+and download folders. The family is complemented by
 [`charts-songrequest`](../charts-songrequest), an optional web UI for
 **manually** requesting individual songs. Their downloads are pulled into the
 library automatically by `charts-import` via the manifest (label `manuell`).
@@ -86,7 +94,8 @@ prompts charts-sync to run within ~1 minute (resync trigger).
 
 | Path | Purpose |
 |------|-------|
-| `/volume2/music/Charts/` | slskd downloads + missing.txt + state files |
+| `/volume2/music/Charts/` | slskd downloads |
+| `charts-stack/state/` | missing lists and shared operational data |
 | `/volume2/music/Music/` | Navidrome library (import target) |
 | `/volume2/music/SeedShare/` | permanent seed folder (leecher protection) |
 | `/path/to/charts-stack/` | Stack project folder (one `compose.yml` + one central `.env` for all services) |
@@ -136,7 +145,7 @@ Deezer charts
      │
      ▼
 charts-sync ───► missing.txt        (which chart songs are missing in the library)
-     │           /volume2/music/Charts/missing.txt
+     │           charts-stack/state/missing.txt
      ▼
 slskd ─────────► downloads missing songs to /volume2/music/Charts/
      │
@@ -189,13 +198,20 @@ A run consists of two steps:
      album folders (a duplicate) would arise for the same song. The comparison
      is done via the normalized **song title**, so the differing file/album
      naming does not matter.
+     Without `replace`, the existing rejection checks still run, but neither
+     file is additionally decoded for an upgrade comparison. Configured
+     duration and upsampling checks remain enabled.
    - **Quality upgrade (`replace`):** if the manifest entry carries
      `"replace": true` (set by `charts-songrequest` for "download better
-     version") **and** the new file has a higher bitrate than the existing one,
+     version") **and** the new file has better quality than the existing one,
      the existing one is **replaced** instead of skipped: the old version moves
      into a trash folder (`MUSIC_DIR/.charts-trash/<YYYYMMDD>/`, reversible), the
      new one lands in the same place (no duplicate). If the new one is **not**
-     better, everything stays as it is (no pointless swap). The trash is emptied
+     better, everything stays as it is (no pointless swap). The measured
+     frequency cutoff takes precedence over the claimed bitrate; if it cannot
+     be measured, bitrate is compared. If moving the original to trash fails,
+     the error is logged and the upgrade is aborted: both the original and
+     download remain intact. The trash is emptied
      automatically (entries older than `TRASH_RETENTION_DAYS`, default 30 days) –
      no manual cleanup needed.
 
@@ -220,6 +236,22 @@ A run consists of two steps:
      `RETENTION_DAYS`.
    - Only recognized audio files count; hidden files and directories and
      other file types are left untouched. `_rejected` has its own retention.
+   - Quarantined audio with an unambiguous artist/title match and a verified
+     good library version moves to trash. MP3 must meet `MIN_BITRATE`; FLAC,
+     ALAC and PCM WAV are accepted. When the upsampling check is enabled,
+     MP3 measurement must succeed and show no upsampling. Missing metadata,
+     ambiguous matches or unverifiable quality prevent early removal.
+   - Other quarantine audio moves to trash after `REJECTED_RETENTION_DAYS`
+     (default 90); `0` disables only this age rule. Age is tracked from first
+     observation in `state/.charts-quarantine-index.json`, not file mtime, so
+     existing files receive the full period on introduction. Changed files
+     restart it. A damaged or unwritable index suspends quarantine cleanup.
+     Other file types and subdirectories are not automatically cleaned.
+   - Quarantine trash retention begins when moved; after
+     `TRASH_RETENTION_DAYS` files are permanently deleted. They appear in the
+     Config trash, but cannot be restored there automatically; recovery from
+     its quarantine subfolder is manual. The pre-existing mtime-based rule for
+     upgrade trash remains unchanged.
    - Afterwards remove empty non-hidden subfolders.
 
 If the **Lidarr integration** is configured (`LIDARR_URL` + `LIDARR_API_KEY`),
@@ -251,7 +283,7 @@ Lidarr does not manage the chart singles, those chart songs show up in Lidarr as
 If new songs were imported, an optional **Pushover notification** follows (with
 the list of sorted-in titles plus a breakdown by playlist, e.g.
 "3 aus charts, 2 aus mundart" – derived from the manifest) and a **resync
-signal** to `charts-sync` (`.resync-requested` in the Charts folder). This
+signal** to `charts-sync` (`.resync-requested` in the state folder). This
 signal prompts `charts-sync` to update the playlist within ~1 minute instead of
 waiting for the regular 12 h interval.
 
@@ -339,6 +371,10 @@ Determines artist/album/title in this order:
    `YEAR_BACKFILL_ENABLED`, `YEAR_BACKFILL_LIMIT`, `YEAR_BACKFILL_MAX_TRIES`
    (see `.env.example`). The year thus lives **only** in the tag, **never** in
    the file/folder name; an existing good year is never overwritten by a guess.
+
+   Transient MusicBrainz failures (such as HTTP 503) are logged as warnings and
+   included in the year-pass error count. Pending markers remain unchanged;
+   no retry attempt is consumed and no miss is cached.
 
    **Import-time metadata resolver (uniform clean tagging across all sources):**
    on top of the free-year precedence, charts-import runs a per-song resolver at
@@ -559,6 +595,13 @@ first so old "frozen" misses get re-resolved. It reuses the same logic as the
 manual `scripts/recanonicalize_flashback.py` (extracted into `app/recanon.py`);
 the manual script remains for targeted one-off runs.
 
+Artist, album and file destinations are checked before renaming. Existing
+different targets or ambiguous case-insensitive matches cause a visible skip
+without tag/manifest correction; directories are not merged automatically.
+Case-only destinations require `samefile` and `lstat` proof of the same entry, and occupied
+temporary paths are preserved. Sanitized filenames such as `Johnny B` for
+the title `Johnny B.` are also recognized.
+
 ### `notify.py`
 
 Optional Pushover sending, only active when `PUSHOVER_TOKEN` and `PUSHOVER_USER`
@@ -574,6 +617,11 @@ the configured interval and catches errors so the service runs continuously.
 ---
 
 ## Installation on the Synology NAS
+
+Download, import and digest use identical origin labels (`app/source_labels.py`,
+copied into each independent build context). Named playlists and supplied Energy
+channels appear separately or as the combined origin of a song imported once,
+without changing the stored source records.
 
 charts-import is **not** installed on its own. It is part of the **charts-stack**,
 which runs as ONE project: one `compose.yml` + one central `.env` in the
@@ -626,7 +674,9 @@ The breakdown (`N from <playlist>`) is the overview and always stays complete. O
 | `REQUIRE_MANIFEST`| `1`              | `1` = import only songs deliberately fetched by charts-download (manifest entry) – keeps sampler/album tracks from the shared downloads folder out. `0` = import everything that can be assigned (e.g. for manually placed files). |
 | `KEEP_LATEST`     | `500`            | Keep the N newest downloads, delete the rest. Applies to **all** downloads together (all playlists in the same folder), not per playlist. Keeps the share stable at ~N files (leecher protection). `all` = never delete, `0` = disabled. Takes precedence over `RETENTION_DAYS`. |
 | `RETENTION_DAYS`  | `0`              | Fallback (only when `KEEP_LATEST=0`): delete downloads older than this many days. `0` = never delete. |
-| `TRASH_RETENTION_DAYS` | `30`        | Automatically empty the upgrade trash (`MUSIC_DIR/.charts-trash/`): replaced versions older than this many days are deleted. `0` = never (empty manually). |
+| `TRASH_RETENTION_DAYS` | `30`        | Delete upgrade trash by file mtime and quarantine trash by time moved. `0` = never. |
+| `REJECTED_RETENTION_DAYS` | `90`     | Move other quarantine audio to trash after tracked days; `0` disables age-based cleanup, not good-replacement matching. |
+| `MIN_BITRATE` | `256` | Minimum MP3 bitrate in kbps for quarantine replacement checks. |
 | `MIN_AGE_SECONDS` | `120`            | Only sort a file in once it has been unchanged for this long. |
 | `INTERVAL_MINUTES`| `30`             | Minutes between two runs. |
 | `HITPARADE_SOURCE_LABEL` | `hitparade` | Source label whose **membership** in an import's `+`-joined source (e.g. `charts+hitparade`) marks it as hitparade-relevant. Only then does charts-import additionally drop the `.hitparade-resync-requested` signal so `charts-hitparade` re-renders `hitparade.m3u` at once (instead of only on the next Sunday). Compared per `+`-part, not as a substring. |
@@ -651,7 +701,9 @@ The breakdown (`N from <playlist>`) is the overview and always stays complete. O
 | `TZ`              | `Europe/Zurich`  | Time zone. |
 | `PUSHOVER_TOKEN`  | *(empty)*         | Optional: Pushover app token. |
 | `PUSHOVER_USER`   | *(empty)*         | Optional: Pushover user key. |
-| `PUSHOVER_DEVICE` | *(empty)*         | Optional: target device. Multiple devices possible, comma-separated (e.g. `iPhone-Max,Tablet-Anna`) — one message is sent per device. All devices belong to the same Pushover account. Empty field = delivery to all devices of the account. Invalid/disabled device names are stripped before sending — otherwise Pushover delivers an unknown name to **all** devices instead (double push). |
+| `PUSHOVER_DEVICE_IMPORT` | *(empty)* | Batch notification recipients in the central `.env`, comma-separated. Empty = no batch notification; no global fallback. Failed device validation prevents delivery. |
+| `PUSHOVER_DEVICE_SONGREQUEST` | *(empty)* | Allowed devices for individual availability notifications. Only the intersection with the user's target stored in the manifest is notified. Empty disables availability notifications, including old requests. |
+| `PUSHOVER_SONGREQUEST_ENABLED` | `1` | Separate availability switch, independent of `PUSHOVER_IMPORT_ENABLED`. Recreate `charts-import` after changes. |
 | `PUSHOVER_SOUND` | `incoming`         | Notification sound for the regular import summary message (plus rejected/flagged). Valid Pushover sounds: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= silent), `vibrate`. Empty = account default. Overridable via `PUSHOVER_SOUND_IMPORT` in `compose.yml`. |
 | `PUSHOVER_SOUND_MANUAL` | `magic`     | Dedicated sound **only** for the availability message of a song manually requested via charts-songrequest ("🎵 Your song is here!"). This way the user hears from the sound that **their** song arrived, not just a routine import. Same valid sounds as `PUSHOVER_SOUND`; empty = account default. Overridable via `PUSHOVER_SOUND_MANUAL` in `compose.yml`. |
 | `PUSHOVER_DEVICES_TTL` | `3600`         | Optional: cache duration (seconds) for the account device list used for filtering. |

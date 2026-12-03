@@ -2,6 +2,10 @@
 
 # charts-recommend
 
+Gültige globale Song-Zuordnungen aus [charts-config](../charts-config)
+gelten beim nächsten Abgleich als vorhanden; ungültige Ziele fallen auf
+normales Matching zurück.
+
 **Multi-User-Nachlade-Dienst:** lässt die **gemeinsame Library** aus dem
 **öffentlichen Hörgeschmack mehrerer ListenBrainz-User** wachsen. Der Dienst
 schreibt **keine Playlists** mehr – was noch nicht in der Library liegt, wird
@@ -92,14 +96,14 @@ Last.fm (optional)  ─┘                        charts-download ─► slskd �
 5. Pushover-Meldung („X neue Songs zum Nachladen aus dem Hörgeschmack von N
    Usern").
 
-Für `PUSHOVER_DEVICE` sind mehrere Geräte kommagetrennt möglich (z.B.
+Für `PUSHOVER_DEVICE_RECOMMEND` in der zentralen `.env` sind mehrere Geräte kommagetrennt möglich (z.B.
 `iPhone-Max,Tablet-Anna`) — es wird pro Gerät eine eigene Nachricht
 gesendet. Alle Geräte gehören zum selben Pushover-Account. Leeres Feld =
-Zustellung an alle Geräte des Accounts. Ungültige/deaktivierte Gerätenamen
+keine Nachricht, ohne globalen Rückfall. Ungültige/deaktivierte Gerätenamen
 werden vor dem Senden automatisch entfernt — sonst stellt Pushover einen
 unbekannten Namen ersatzweise an **alle** Geräte zu (Doppel-Push). Die dafür
 geladene Geräteliste wird `PUSHOVER_DEVICES_TTL` Sekunden gecacht (Default
-`3600`).
+`3600`). Schlägt die Validierung fehl, wird nicht gesendet.
 
 `PUSHOVER_SOUND` steuert den Benachrichtigungston dieses Dienstes
 (Code-Default `falling`). Gültige Pushover-Töne: `pushover, magic, cosmic,
@@ -234,7 +238,7 @@ zwischen den Containern.
 | Host-Pfad | Zweck |
 |-----------|-------|
 | `/volume2/music/Music` | Library – nur **gescannte** Quelle (read-only), es werden keine Playlists mehr geschrieben |
-| `/volume2/music/Charts` | geteilter Ordner: `missing-recommend.txt` |
+| `charts-stack/state` | geteilter State: `missing-recommend.txt` |
 
 ## Presence-Guard (kein Nachladen von Songs, die nur in Compilations überleben)
 

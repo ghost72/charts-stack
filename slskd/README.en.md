@@ -18,15 +18,17 @@ charts-download/-upgrade/-songrequest  --REST-API-->  slskd
                                                         |
                                         downloads into  /downloads
                                                         |
-                     = MUSIC_ROOT/Charts (host)  = /charts (charts services)
+                     = MUSIC_ROOT/Charts (host)  = /downloads (charts-import)
                                                         |
                                         charts-import picks up the file
 ```
 
-The key point: slskd's **`/downloads`** and the charts services' **`/charts`**
+The key point: slskd's **`/downloads`** and charts-import's **`/downloads`**
 point to the **same host folder** (`MUSIC_ROOT/Charts`). Only that way does
 charts-import find the finished downloads. `MUSIC_ROOT` must therefore be
 identical for slskd and all charts services.
+`/charts` is the separate shared state from `charts-stack/state/`, not a
+download directory or Soulseek share.
 
 ## Setup
 
@@ -123,10 +125,39 @@ network – the charts services reach slskd via the container name
 | Host path | Container | Purpose |
 |-----------|-----------|-------|
 | `SLSKD_CONFIG_DIR` | `/app` | slskd.yml + database (persistent) |
-| `MUSIC_ROOT/Charts` | `/downloads` | download target (= `/charts` of the charts services) |
+| `MUSIC_ROOT/Charts` | `/downloads` | download target (= `/downloads` in charts-import) |
 | `MUSIC_ROOT/SeedShare` | `/seedmusic` | optional seed folder (sharing on the network) |
 
 ## Version
 
 The image is pinned to `slskd/slskd:0.26.0` (instead of `:latest`) for
 reproducible deployments. Check the slskd changelog before updating.
+
+## Search finalization and diagnostics
+
+Download, Upgrade and Songrequest require both **`isComplete` and `endedAt`**.
+In slskd 0.26.0, Completed can become visible before the final results are
+persisted. Premature DELETE can race that write. Only confirmed searches have
+their results read and their records removed; download transfers are untouched.
+
+After `SEARCH_WAIT_SECONDS` (default 25 s), only that search is explicitly
+stopped and allowed another 5 s to finalize. API call durations are additional.
+An unconfirmed completion or failed state/stop request reports an error: no
+invented empty result and no DELETE. Failed cleanup of a completed search is
+also logged; successfully read results remain usable.
+
+`DbUpdateConcurrencyException` does not prove a corrupt audio file or database.
+Check fresh logs after deploying all three search services; remaining errors
+may involve other writers or slskd itself. Do not delete its database or
+persistent `/app` to clear this message.
+
+A healthy login check guarantees neither reachable peers nor completed
+downloads. `restart: unless-stopped` alone does **not** restart a still-running
+container just because it becomes `unhealthy`. Investigate peer failures
+separately from search/database errors.
+
+Shares come from the private `slskd.yml`, not merely the mounts. Local shared
+files reported missing after cleanup may indicate a stale share index. Check
+the actual path first, then consider a rescan in the slskd UI. Review share
+selection/exclusions so `_rejected` is not inadvertently shared. Preserve the
+existing configuration rather than replacing it with examples.

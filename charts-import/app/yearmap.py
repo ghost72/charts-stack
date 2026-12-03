@@ -1,7 +1,7 @@
 """
 Shared year-map schema helpers for charts-import.
 
-The year map (DOWNLOADS_DIR/.charts-flashback-years.json, the same physical file
+The year map (CHARTS_STATE_DIR/.charts-flashback-years.json, the same physical file
 charts-energy/charts-flashback write) is a tagged union keyed by lowercase
 'artist|title':
   - a confirmed year is a bare string "YYYY" (never a backfill candidate);
@@ -26,9 +26,9 @@ logger = logging.getLogger(__name__)
 # The shared year map, written by charts-flashback AND charts-energy (library
 # mode); charts-import reads it at import time and writes its own generic
 # pending markers here too. Physically the same host file as energy's
-# CHARTS_DIR/.charts-flashback-years.json because both containers mount
-# /volume2/music/Charts (a deployment invariant, not a code guarantee).
-YEAR_MAP_FILE = os.path.join(config.DOWNLOADS_DIR, ".charts-flashback-years.json")
+# CHARTS_DIR/.charts-flashback-years.json when both containers mount the same
+# state directory (a deployment invariant, not a code guarantee).
+YEAR_MAP_FILE = os.path.join(config.CHARTS_STATE_DIR, ".charts-flashback-years.json")
 
 _ALBUM_YEAR_RE = re.compile(r"\((\d{4})\)")
 

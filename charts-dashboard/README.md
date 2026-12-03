@@ -11,6 +11,22 @@ Monitoring-Dienst der `charts-*`-Familie, zusammen mit
 
 ## Aufbau
 
+Kacheln bleiben auch grau und aufgeklappt vollständig deckend. Eingaben und
+Login verwenden das dunkle Theme mit sichtbarem Tastaturfokus.
+
+Bei einer aktivierten Hitparade mit altem `idle`-Laufstatus bewertet das Dashboard
+zusätzlich die aktuelle HTTP-Erreichbarkeit: rot bei fehlgeschlagener Prüfung,
+gelb bei erreichbarer Quelle und noch ausstehendem neuen Lauf. Deaktiviert bleibt
+grau; Containerfehler haben Vorrang. Der alte Laufstatus samt Meldung und Zeit
+wird nicht überschrieben. Die Quellenprüfung ist standardmäßig 120 Sekunden
+gecacht, unabhängig vom Wochenlauf. Sie prüft die allgemeine Chartseite, nicht
+die Veröffentlichung der konkreten datierten Ausgabe.
+
+Hitparade-Fehlermeldungen werden in der Kachel ohne Quellen- und
+HTTP-Dokumentations-URLs angezeigt. Chart, Ausgabedatum und HTTP-Code bzw.
+Timeout bleiben erhalten; vollständige Diagnosemeldungen bleiben unverändert
+in Statusdaten und Logs. Lange Wörter in aufgeklappten Details brechen um.
+
 Die Dienste werden als **Datenfluss** dargestellt – man sieht auf einen Blick,
 was wohin fließt, was automatisch läuft und was manuell gestartet wird. **slskd**
 steht als zentrale Komponente im Zentrum, durch die alle Downloads laufen.
@@ -76,8 +92,12 @@ Touch-Gerät mit breitem Bildschirm (z. B. iPad) per Finger **frei verschieben**
     Grund wie „kein API-Key" erscheint höchstens einmal. Ohne Konfiguration
     erfolgt kein Abruf; bei slskd entfallen auch Verbindungs-/Downloadzahlen.
     Öffentliche Dienste ohne nötige Zugangsdaten (Deezer, ListenBrainz, iTunes)
-    behalten ihren Live-Status. Die bestehenden Warnfarben für reine
-    Metadaten-Helfer bleiben unverändert.
+    behalten ihren Live-Status. Auch MusicBrainz und iTunes sind bei fehlgeschlagener
+    Prüfung rot; ihre optionale Rolle ändert die Verbindungsfarbe nicht.
+    Gelb bleibt einer erreichbaren, aber gedrosselten iTunes-Antwort vorbehalten.
+    Ein Timeout der externen Prüfung ist kein Nachweis eines gestoppten Containers.
+    ListenBrainz akzeptiert HTTP 400 der Token-Prüfung ohne Token als erwartete
+    Antwort; HTTP 503/andere Fehlerantworten werden nicht mehr fälschlich grün.
     Bei Transportfehlern stehen Status und Diagnose getrennt: z. B.
     „nicht erreichbar“ und „Fehler: ReadTimeout“, ohne wiederholten Statustext.
 
@@ -141,7 +161,7 @@ Das Dashboard zeigt weiterhin eine **charts-config-Kachel** in der
   für einen erfolgreichen gespeicherten Laufstatus und eine entsprechende
   Watchdog-Entwarnung muss der Dienst erneut erfolgreich laufen.
 - **Lauf-Statistik:** jeder charts-Dienst schreibt am Ende eines Laufs eine kleine
-  JSON-Datei nach `Charts/.charts-status/<dienst>.json`. Das Dashboard liest nur
+  JSON-Datei nach `state/.charts-status/<dienst>.json`. Das Dashboard liest nur
   diese Dateien – kein Log-Parsing, keine Laufzeit-Kopplung an die Dienste.
 
 ## Login

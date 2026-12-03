@@ -14,6 +14,7 @@ from dotenv import dotenv_values
 from dotenv.parser import parse_stream
 
 from . import config
+from .i18n import t, ui_table
 
 logger = logging.getLogger("charts-config.env")
 
@@ -23,7 +24,7 @@ _ANY_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ACTIVE_RE = re.compile(r"^(?P<indent>\s*)(?P<key>[A-Z][A-Z0-9_]*)=(?P<raw>.*?)(?P<ending>\r?\n)?$")
 _COMMENT_RE = re.compile(r"^(?P<indent>\s*#\s*)(?P<key>[A-Z][A-Z0-9_]*)=(?P<raw>.*?)(?P<ending>\r?\n)?$")
 _HEADING_RE = re.compile(
-    r"^#\s*(?:─{2,}|-{2,})\s*(.*?)\s*(?:─{2,}|-{2,})\s*$")
+    r"^#\s*(?:─{2,}|-{2,})\s*(.*?)\s*(?:─+|-+)\s*$")
 _SECRET_NAMES = {
     "APP_PASSWORD",
     "APP_USERS",
@@ -39,6 +40,50 @@ _SECRET_NAMES = {
     "SONGREQUEST_USERS",
     "USER_PUSHOVER_DEVICES",
 }
+_ENUM_CHOICES = {
+    "CHARTS_LANG": ("en", "de", "fr"),
+    "PLAYLIST_ORDER": ("chart", "newest-first"),
+    "RECOMMEND_STATS_RANGE": (
+        "this_week", "this_month", "this_year", "week", "month",
+        "quarter", "half_yearly", "year", "all_time"),
+    "HITPARADE_WEEKDAY": tuple(str(value) for value in range(7)),
+    "HITPARADE_HOUR": tuple(str(value) for value in range(24)),
+    "DIGEST_HOUR": tuple(str(value) for value in range(24)),
+    "HITPARADE_MINUTE": tuple(str(value) for value in range(60)),
+    "DIGEST_MINUTE": tuple(str(value) for value in range(60)),
+}
+_GROUP_ORDER = (
+    "REQUIRED",
+    "USER / PERMISSIONS",
+    "slskd",
+    "Language",
+    "OPTIONAL: shared login for charts-dashboard + charts-config",
+    "OPTIONAL: web UI port (charts-songrequest)",
+    "charts-config: snippet/config web UI",
+    "charts-dashboard (status UI)",
+    "charts-sync: chart sources (CHARTS, JSON)",
+    "charts-sync: playlist order",
+    "charts-sync: source health (G3)",
+    "charts-hitparade (official Swiss charts)",
+    "charts-energy (Swiss NRJ / energy.ch webradio source)",
+    "OPTIONAL: Last.fm (genre filter + recommendations)",
+    "OPTIONAL: charts-recommend (multi-user top-up service)",
+    "OPTIONAL: charts-flashback (top up the FLASHBACK FM rotation)",
+    "charts-download: which missing files to top up",
+    "Fine-tuning (change only if needed)",
+    "OPTIONAL: Lidarr integration (charts-import)",
+    "charts-import: metadata backfill (fill in missing cover/ReplayGain)",
+    "charts-import: release-year backfill (year tag for ALL sources)",
+    "charts-import: import-time metadata resolver",
+    'charts-import: preserve "date added" (file mtime)',
+    "OPTIONAL: Pushover (notifications)",
+    "OPTIONAL: Pushover recipients per service",
+    "OPTIONAL: Pushover per-service enable switch",
+    "OPTIONAL: Pushover notification sound per service",
+    "OPTIONAL: charts-digest (daily summary)",
+    "OPTIONAL: charts-watchdog (health monitoring)",
+)
+_GROUP_RANK = {name: index for index, name in enumerate(_GROUP_ORDER)}
 _ALL_SERVICES = (
     "charts-docker-proxy", "slskd", "charts-sync", "charts-hitparade",
     "charts-energy",
@@ -53,7 +98,7 @@ _PYTHON_SERVICES = tuple(
 _PUSHOVER_SERVICES = (
     "charts-sync", "charts-hitparade", "charts-download", "charts-import",
     "charts-recommend", "charts-digest", "charts-flashback", "charts-energy",
-    "charts-upgrade", "charts-watchdog",
+    "charts-upgrade", "charts-watchdog", "charts-songrequest",
 )
 _PUSHOVER_SUFFIXES = {
     "SYNC": "charts-sync",
@@ -72,7 +117,7 @@ _PUSHOVER_SUFFIXES = {
 _DOC_BASE = "https://github.com/ghost72/charts-stack/blob/main/"
 _DOC_LINKS = (
     (("required", "user / permissions"),
-     (("README.md#installation-ein-projekt-eine-env", "Stack-Installation"),)),
+     (("README.md#installation-ein-projekt-eine-env", "Stack installation"),)),
     (("charts-recommend",),
      (("charts-recommend/README.md#1-konfiguration", "charts-recommend"),)),
     (("charts-flashback",),
@@ -80,9 +125,9 @@ _DOC_LINKS = (
     (("charts-digest",),
      (("charts-digest/README.md#konfiguration-zentrale-env", "charts-digest"),)),
     (("slskd",),
-     (("slskd/README.md#1-key-festlegen-in-die-zentrale-env-schreiben", "slskd-Setup"),)),
+     (("slskd/README.md#1-key-festlegen-in-die-zentrale-env-schreiben", "slskd setup"),)),
     (("last.fm", "apple music"),
-     (("charts-sync/README.md#konfiguration", "charts-sync-Konfiguration"),)),
+     (("charts-sync/README.md#konfiguration", "charts-sync configuration"),)),
     (("pushover",),
      (("README.md#monitoring-dashboard-watchdog", "Monitoring"),)),
     (("watchdog",),
@@ -96,13 +141,13 @@ _DOC_LINKS = (
     (("charts-dashboard",),
      (("charts-dashboard/README.md#konfiguration-zentrale-env", "charts-dashboard"),)),
     (("shared login",),
-     (("charts-dashboard/README.md#konfiguration-zentrale-env", "Gemeinsamer Login"),)),
+     (("charts-dashboard/README.md#konfiguration-zentrale-env", "Shared login"),)),
     (("charts-download",),
      (("charts-download/README.md#konfiguration-env", "charts-download"),)),
     (("charts-hitparade",),
      (("charts-hitparade/README.md#konfiguration-zentrale-env", "charts-hitparade"),)),
     (("language",),
-     (("README.md#sprache-logs-pushover-dashboard", "Sprache"),)),
+     (("README.md#sprache-logs-pushover-dashboard", "Language"),)),
     (("charts-sync",),
      (("charts-sync/README.md#konfiguration", "charts-sync"),)),
     (("fine-tuning",),
@@ -218,29 +263,35 @@ def _docs_for(section: str) -> list[dict[str, str]]:
     for markers, links in _DOC_LINKS:
         if any(marker in normalized for marker in markers):
             return [
-                {"label": label, "url": _DOC_BASE + path}
+                {"label": _localized_text(_text_key("doc", label), label),
+                 "url": _DOC_BASE + path}
                 for path, label in links
             ]
     return [
-        {"label": "Stack-Installation",
+        {"label": _localized_text(
+            _text_key("doc", "Stack-Installation"), "Stack installation"),
          "url": _DOC_BASE + "README.md#installation-ein-projekt-eine-env"}
     ]
 
 
-def _short_description(lines: list[str]) -> str:
-    text = " ".join(" ".join(line.split()) for line in lines if line.strip())
-    if not text:
-        return ""
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    description = sentences[0].strip()
-    if len(description) > 240:
-        description = description[:237].rsplit(" ", 1)[0] + "..."
-    return description
+def _text_key(kind: str, text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", text.casefold()).strip("_")
+    return f"config.env.{kind}.{slug}"
+
+
+def _localized_text(key: str, fallback: str) -> str:
+    # The loader merges English per-key fallbacks. Unknown future template
+    # fields/headings keep their canonical comments instead of showing raw keys.
+    return t(key) if key in ui_table("config.env.") else fallback
+
+
+def _description(lines: list[str]) -> str:
+    return " ".join(" ".join(line.split()) for line in lines if line.strip())
 
 
 def _load_schema(template_text: str) -> tuple[OrderedDict, OrderedDict]:
     fields: OrderedDict[str, dict] = OrderedDict()
-    current_group = "Allgemein"
+    current_group = "General"
     pending_comments: list[str] = []
     template_values = _parse_values(template_text)
 
@@ -258,7 +309,9 @@ def _load_schema(template_text: str) -> tuple[OrderedDict, OrderedDict]:
         if match:
             key = match.group("key")
             optional = commented is not None
-            description = _short_description(pending_comments)
+            _value, inline_comment = _split_comment(match.group("raw"))
+            description = _description(
+                pending_comments + [inline_comment.lstrip(" #")])
             pending_comments = []
             sample = (
                 template_values.get(key, "")
@@ -274,8 +327,9 @@ def _load_schema(template_text: str) -> tuple[OrderedDict, OrderedDict]:
             if current_group not in field["groups"]:
                 field["groups"].append(current_group)
             field["optional"] = field["optional"] and optional
-            if not field["description"] and description:
-                field["description"] = description
+            if description and description not in field["description"]:
+                field["description"] = _description(
+                    [field["description"], description])
             if not field["example_value"] and sample:
                 field["example_value"] = sample
             continue
@@ -306,6 +360,11 @@ def _services_for(key: str, groups: list[str]) -> list[str]:
     if key in {"PUSHOVER_TOKEN", "PUSHOVER_USER", "PUSHOVER_DEVICE",
                "PUSHOVER_DEVICES_TTL", "USER_PUSHOVER_DEVICES"}:
         return list(_PUSHOVER_SERVICES)
+    if key in {"PUSHOVER_DEVICE_SONGREQUEST", "PUSHOVER_SONGREQUEST_ENABLED"}:
+        return ["charts-import", "charts-songrequest"]
+    if key.startswith("PUSHOVER_DEVICE_"):
+        service = _PUSHOVER_SUFFIXES.get(key.removeprefix("PUSHOVER_DEVICE_"))
+        return [service] if service else []
     if key == "LASTFM_API_KEY":
         return ["charts-config", "charts-dashboard", "charts-recommend",
                 "charts-sync"]
@@ -358,7 +417,7 @@ def _services_for(key: str, groups: list[str]) -> list[str]:
             "GENRE_FILTER_SLEEP_MS"}:
         return ["charts-sync"]
     if key in {"MIN_BITRATE"}:
-        return ["charts-download", "charts-songrequest", "charts-upgrade"]
+        return ["charts-download", "charts-songrequest", "charts-upgrade", "charts-import"]
     if key == "MAX_PER_RUN":
         return ["charts-download", "charts-upgrade"]
     if key in {"REJECT_UPSAMPLED", "REJECT_UPSAMPLED_MIN_BITRATE",
@@ -390,7 +449,9 @@ def _field_type(key: str) -> str:
             "CONFIG_DONATE", "DASHBOARD_DONATE", "PRESERVE_MTIME",
             "GENRE_FILTER", "DRY_RUN", "UPGRADE_DRY_RUN",
             "REJECT_UPSAMPLED", "WATCH_STATUS_ENABLED",
-            "ENERGY_LIVENESS_ON_START"}:
+            "ENERGY_LIVENESS_ON_START", "BACKFILL_RECANON",
+            "RECOMMEND_NOTIFY_ONLY_ON_CHANGE", "DIGEST_NOTIFY_WHEN_EMPTY",
+            "DIGEST_RUN_ON_START"}:
         return "boolean"
     if key == "CHARTS_LANG":
         return "language"
@@ -407,7 +468,7 @@ def _configuration_data(current_text: str, template_text: str) -> dict:
     for key, field in fields.items():
         section = field["groups"][0]
         group = grouped.setdefault(section, {
-            "name": section,
+            "name": _localized_text(_text_key("group", section), section),
             "links": _docs_for(section),
             "fields": [],
         })
@@ -425,8 +486,12 @@ def _configuration_data(current_text: str, template_text: str) -> dict:
         output = {
             "key": key,
             "label": key.replace("_", " ").title(),
-            "description": field["description"],
-            "groups": field["groups"],
+            "description": _localized_text(
+                f"config.env.description.{key}", field["description"]),
+            "groups": [
+                _localized_text(_text_key("group", name), name)
+                for name in field["groups"]
+            ],
             "optional": field["optional"],
             "is_set": has_current,
             "source": source,
@@ -438,6 +503,8 @@ def _configuration_data(current_text: str, template_text: str) -> dict:
                 for link in _docs_for(name)
             ],
         }
+        if key == "TZ":
+            output["display_name"] = _localized_text("config.env.label.TZ", "Time zone")
         if field["optional"] and field["example_value"] and not _is_secret(key):
             output["example_value"] = field["example_value"]
         if _is_secret(key):
@@ -446,19 +513,40 @@ def _configuration_data(current_text: str, template_text: str) -> dict:
         else:
             output["secret"] = False
             output["value"] = value
+            choices = (("1", "0") if _field_type(key) == "boolean"
+                       else _ENUM_CHOICES.get(key))
+            if choices:
+                output["choices"] = ["", *choices]
         group["fields"].append(output)
 
+    custom_keys = [key for key in current_values
+                   if key not in fields and _ANY_KEY_RE.fullmatch(key)]
+    if custom_keys:
+        grouped["__custom__"] = {
+            "name": t("config.ui.env.unknown_heading"),
+            "links": [],
+            "fields": [{
+                "key": key, "label": key, "description": "",
+                "groups": [], "optional": False, "is_set": True,
+                "source": "saved", "type": "text", "services": list(_ALL_SERVICES),
+                "links": [], "secret": True,
+                "configured": bool(current_values[key]),
+            } for key in custom_keys],
+        }
     unknown_keys = [
         {"key": key, "configured": bool(value)}
         for key, value in current_values.items()
-        if key not in fields
+        if key not in fields and key not in custom_keys
     ]
     return {
         "ok": True,
         "revision": hashlib.sha256(current_text.encode("utf-8")).hexdigest(),
         "template_revision": hashlib.sha256(
             template_text.encode("utf-8")).hexdigest(),
-        "groups": list(grouped.values()),
+        "groups": [group for _name, group in sorted(
+            grouped.items(),
+            key=lambda item: (len(_GROUP_ORDER) + 1 if item[0] == "__custom__"
+                              else _GROUP_RANK.get(item[0], len(_GROUP_ORDER))))],
         "unknown": unknown_keys,
     }
 
@@ -467,6 +555,27 @@ def get_configuration() -> dict:
     current = _read_file(config.ENV_FILE).decode("utf-8")
     template = _read_file(config.ENV_EXAMPLE_FILE).decode("utf-8")
     return _configuration_data(current, template)
+
+
+def reveal_secret(payload: object) -> dict:
+    if not isinstance(payload, dict):
+        raise EnvEditorError("invalid_payload")
+    key = payload.get("key")
+    revision = payload.get("revision")
+    template_revision = payload.get("template_revision")
+    if not all(isinstance(item, str) for item in (key, revision, template_revision)):
+        raise EnvEditorError("invalid_payload")
+    current = _read_file(config.ENV_FILE)
+    template = _read_file(config.ENV_EXAMPLE_FILE)
+    fields, _ = _load_schema(template.decode("utf-8"))
+    values = _parse_values(current.decode("utf-8"))
+    custom = key not in fields and key in values and _ANY_KEY_RE.fullmatch(key)
+    if not custom and (key not in fields or not _is_secret(key)):
+        raise EnvEditorError("invalid_payload")
+    if (revision != hashlib.sha256(current).hexdigest()
+            or template_revision != hashlib.sha256(template).hexdigest()):
+        raise EnvEditorError("stale_file", 409)
+    return {"ok": True, "value": values.get(key, "")}
 
 
 def _serialize_value(value: str) -> str:
@@ -490,7 +599,8 @@ def _render_template(
         template_values: OrderedDict[str, str],
         fields: OrderedDict[str, dict],
         overrides: dict[str, str],
-        unset: set[str]) -> tuple[str, OrderedDict[str, str]]:
+        unset: set[str],
+        custom_keys: set[str]) -> tuple[str, OrderedDict[str, str]]:
     values = dict(current_values)
     for key, default in template_values.items():
         values.setdefault(key, default)
@@ -519,6 +629,9 @@ def _render_template(
         if key not in fields:
             lines.append(line)
             continue
+        if commented and key in template_values:
+            lines.append(line)
+            continue
         if key in unset:
             if commented:
                 lines.append(line)
@@ -541,7 +654,7 @@ def _render_template(
 
     unknown = [
         (key, value) for key, value in current_values.items()
-        if key not in fields
+        if key not in fields or key in custom_keys
     ]
     if unknown:
         if lines and not lines[-1].endswith(("\n", "\r")):
@@ -551,14 +664,15 @@ def _render_template(
         lines.append("# ─── Custom variables preserved from the previous .env ───\n")
         for key, value in unknown:
             if _ANY_KEY_RE.fullmatch(key):
-                lines.append(f"{key}={serialize(key, value)}\n")
+                lines.append(f"{key}={serialize(key, values[key])}\n")
 
     output = "".join(lines)
     output_values = _parse_values(output)
     return output, output_values
 
 
-def _validate_payload(payload: object, fields: OrderedDict[str, dict]) -> tuple[
+def _validate_payload(payload: object, fields: OrderedDict[str, dict],
+                      custom_keys: set[str]) -> tuple[
         str, str, dict[str, str], set[str]]:
     if not isinstance(payload, dict):
         raise EnvEditorError("invalid_payload")
@@ -576,13 +690,14 @@ def _validate_payload(payload: object, fields: OrderedDict[str, dict]) -> tuple[
 
     overrides: dict[str, str] = {}
     for key, value in values.items():
-        if (key not in fields or _is_secret(key) or not isinstance(value, str)):
+        if (key not in fields or key in custom_keys or _is_secret(key)
+                or not isinstance(value, str)):
             raise EnvEditorError("invalid_payload")
         _serialize_value(value)
         _validate_value(key, value)
         overrides[key] = value
     for key, value in secrets.items():
-        if (key not in fields or not _is_secret(key)
+        if (key not in fields or (key not in custom_keys and not _is_secret(key))
                 or not isinstance(value, str) or not value):
             raise EnvEditorError("invalid_payload")
         _serialize_value(value)
@@ -593,7 +708,8 @@ def _validate_payload(payload: object, fields: OrderedDict[str, dict]) -> tuple[
     unset = set(unset_values)
     clear = set(clear_secrets)
     if (any(key not in fields or not fields[key]["optional"] for key in unset)
-            or any(key not in fields or not _is_secret(key) for key in clear)):
+            or any(key not in fields or (key not in custom_keys and not _is_secret(key))
+                   for key in clear)):
         raise EnvEditorError("invalid_payload")
     if unset & set(overrides):
         raise EnvEditorError("invalid_payload")
@@ -608,11 +724,9 @@ def _validate_value(key: str, value: str) -> None:
     if _field_type(key) == "boolean" and value.casefold() not in {
             "1", "0", "true", "false", "yes", "no", "on", "off"}:
         raise EnvEditorError("invalid_value")
-    if _field_type(key) == "language" and value.casefold() not in {
-            "en", "de", "fr"}:
-        raise EnvEditorError("invalid_value")
-    if _field_type(key) == "playlist_order" and value not in {
-            "chart", "newest-first"}:
+    normalized = (value.strip().casefold()
+                  if key in {"CHARTS_LANG", "PLAYLIST_ORDER"} else value)
+    if key in _ENUM_CHOICES and normalized not in _ENUM_CHOICES[key]:
         raise EnvEditorError("invalid_value")
     if _field_type(key) == "json":
         try:
@@ -674,18 +788,22 @@ def save_configuration(payload: object, username: str) -> dict:
     except UnicodeDecodeError as exc:
         raise EnvEditorError("file_invalid", 500) from exc
     fields, template_values = _load_schema(template_text)
+    current_values = _parse_values(current_text)
+    custom_keys = {key for key in current_values
+                   if key not in fields and _ANY_KEY_RE.fullmatch(key)}
+    for key in custom_keys:
+        fields[key] = {"optional": False, "groups": []}
     revision, template_revision, overrides, unset = _validate_payload(
-        payload, fields)
+        payload, fields, custom_keys)
     current_hash = hashlib.sha256(current_bytes).hexdigest()
     template_hash = hashlib.sha256(template_bytes).hexdigest()
     if revision != current_hash or template_revision != template_hash:
         raise EnvEditorError("stale_file", 409)
 
-    current_values = _parse_values(current_text)
     current_raw_values = _raw_values(current_text)
     output, output_values = _render_template(
         template_text, current_values, current_raw_values, template_values,
-        fields, overrides, unset)
+        fields, overrides, unset, custom_keys)
     output_bytes = output.encode("utf-8")
     if len(output_bytes) > _MAX_FILE_BYTES:
         raise EnvEditorError("file_too_large")
@@ -702,7 +820,8 @@ def save_configuration(payload: object, username: str) -> dict:
     services = sorted({
         service
         for key in changed_keys
-        for service in _services_for(key, fields[key]["groups"])
+        for service in (list(_ALL_SERVICES) if key in custom_keys
+                        else _services_for(key, fields[key]["groups"]))
     })
     if services:
         command = ("docker compose up -d --no-deps --force-recreate "

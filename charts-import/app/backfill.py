@@ -272,6 +272,7 @@ def _year_pass(music_dir: str) -> dict:
 
             if not ok:
                 # Transient MB/network error: leave marker, do NOT bump tries.
+                result["errors"] += 1
                 continue
 
             if decade_valid:                       # DECADE-AWARE (energy-library)
@@ -360,7 +361,7 @@ _YEAR_RETRY_SECONDS = 30 * 24 * 60 * 60
 
 
 def _meta_state_path(music_dir: str) -> str:
-    return os.path.join(music_dir, _META_STATE_NAME)
+    return os.path.join(os.environ.get("CHARTS_STATE_DIR", music_dir), _META_STATE_NAME)
 
 
 def _load_meta_state(music_dir: str) -> dict:
@@ -619,7 +620,7 @@ def _recanon_pass(music_dir: str) -> "tuple[int, int]":
             res = recanon.recanonicalize_entry(entries, key, meta, music_dir,
                                                dry_run=False, log=_recanon_log)
         except Exception as e:
-            logger.debug(t("import.recanon.entry_error", key=key, error=e))
+            logger.warning(t("import.recanon.entry_error", key=key, error=e))
             continue
         if res == "fixed":
             fixed += 1

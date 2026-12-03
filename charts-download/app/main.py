@@ -22,11 +22,11 @@ Position in the chain:
 import logging
 import os
 import time
-from html import escape
 
-from . import (config, manifest, missing, notify, notify_budget, slsk, state,
-               status)
+from . import (config, manifest, missing, notify, notify_budget, slsk, song_mappings,
+               state, status)
 from .i18n import t
+from .source_labels import label_for
 
 logging.basicConfig(
     level=logging.INFO,
@@ -150,6 +150,8 @@ def run_once() -> dict:
     skipped_cooldown = 0
     per_source_done: dict[str, int] = {}  # how many searched per source this run
     for pos, artist, title, sources in entries:
+        if song_mappings.find_current(config.CHARTS_DIR, config.MUSIC_DIR, artist, title):
+            continue
         # Primary source drives fairness/logging; the full list is used only for
         # the manifest + message label (so every contributing playlist shows up).
         source = sources[0]
@@ -195,6 +197,14 @@ def run_once() -> dict:
         try:
             candidates = slsk.find_candidates(client, artist, title,
                                               blocked_users=blocked_users)
+        except slsk.SlskdSearchRejected:
+            logger.warning(t("download.song.search_rejected", artist=artist, title=title,
+                             cooldown=config.SEARCH_COOLDOWN_HOURS))
+            if not config.DRY_RUN:
+                state.mark_failed(st, artist, title)
+                if source == energy_source:
+                    state.mark_energy_search(st, artist, title)
+            continue
         except slsk.SlskdError as e:
             # Connection/API error (e.g. slskd just restarted). This is NOT a
             # "song not findable" -> do not set a cooldown, do not consume a
@@ -337,7 +347,7 @@ def _breakdown(items: list[tuple[str, str]]) -> str:
     counts: dict[str, int] = {}
     for label, _ in items:
         counts[label] = counts.get(label, 0) + 1
-    parts = [t("download.breakdown.item", count=n, label=escape(label))
+    parts = [t("download.breakdown.item", count=n, label=label_for(label)[1])
              for label, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
     # "" for a single playlist (the group block below carries label + count).
     return notify_budget.overview_line(parts)
@@ -350,20 +360,7 @@ def _breakdown_lines(items: list[tuple[str, str]]) -> list[str]:
 
 def _group_emoji(label: str) -> str:
     """Choose a recognizable icon for the source heading in download pushes."""
-    if label.casefold().startswith(missing.SCENE_LABEL_PREFIX.casefold()):
-        return "🎸"
-    return {
-        "charts": "🔥",
-        "energy-library": "⚡",
-        "flashback": "📻",
-        "hitparade": "🏆",
-        "manuell": "🙋",
-        "mundart": "🇨🇭",
-        "recommend": "🎧",
-        "upgrade": "⬆️",
-        "upload": "📤",
-        "youtube": "📺",
-    }.get(label.casefold(), "🎵")
+    return label_for(label)[0]
 
 
 def _summary_and_notify(planned: list[tuple[str, str]],
@@ -433,7 +430,7 @@ def _notify(title: str, header: list[str], items: list[tuple[str, str]]) -> None
         # Blank line before each group (also after the header).
         blocks.append(notify_budget.Block(
             entries=[notify_budget.Entry([text]) for text in take],
-            header=["", f"{_group_emoji(label)} <b>{escape(label)}</b>"]))
+            header=["", f"{_group_emoji(label)} <b>{label_for(label)[1]}</b>"]))
     if blocks:
         # Songs beyond the cap are reported through the one global line.
         blocks[-1].hidden = len(items) - taken

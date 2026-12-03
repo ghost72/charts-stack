@@ -2,6 +2,10 @@
 
 # charts-sync
 
+Explizite globale Song-Zuordnungen aus [charts-config](../charts-config)
+haben Vorrang beim Library-Matching und gelangen beim nächsten Sync in die
+Playlist; ungültige Ziele fallen auf das normale Matching zurück.
+
 Hält in Navidrome automatisch eine **Charts-Playlist** mit den aktuellen
 Chart-Hits aktuell – auf Basis deiner **bereits vorhandenen** Musiksammlung.
 Standardmäßig werden dafür die **globalen Top 100** und die **Schweizer Top
@@ -27,8 +31,8 @@ verfügbar. Last.fm bleibt für Nutzer mit eigenem Key unterstützt; ab
 
 `charts-sync` ist Teil einer Kette aus drei Diensten, die zusammen den
 Chart-Workflow vollständig automatisieren. Jeder läuft als eigener Container
-mit eigenem Intervall und eigener `.env`. Die Kopplung erfolgt ausschließlich
-über gemeinsame Ordner (`/volume2/music/Charts`, `/volume2/music/Music`).
+mit eigenem Intervall; Compose nutzt eine gemeinsame `.env`. Die Kopplung
+erfolgt über den Projekt-State und die Musik- und Download-Ordner.
 Ergänzt wird die Familie durch [`charts-songrequest`](../charts-songrequest),
 eine optionale Web-UI zum **manuellen** Anfordern einzelner Songs (nutzt
 dieselbe Pipeline über das Manifest).
@@ -98,7 +102,8 @@ von ~1 Minute zu einem Lauf veranlasst (Resync-Trigger).
 
 | Pfad | Zweck |
 |------|-------|
-| `/volume2/music/Charts/` | slskd-Downloads + missing.txt + State-Dateien |
+| `/volume2/music/Charts/` | slskd-Downloads |
+| `charts-stack/state/` | Fehllisten und gemeinsame Betriebsdaten |
 | `/volume2/music/Music/` | Navidrome-Library (Ziel des Imports) |
 | `/volume2/music/SeedShare/` | Dauerhafter Seed-Ordner (Leecher-Schutz) |
 | `/path/to/charts-stack/` | Stack-Projektordner (eine `compose.yml` + eine zentrale `.env` für alle Dienste) |
@@ -150,7 +155,7 @@ Deezer Swiss Mundart ───────────────────�
   Library-Abgleich  ◄── /volume2/music/Music  (deine vorhandene Sammlung)
         │
         ├──► /volume2/music/Music/<name>.m3u          (Navidrome-Playlist je Liste)
-        └──► /volume2/music/Charts/missing*.txt       (fehlende Songs je Liste)
+        └──► charts-stack/state/missing*.txt          (fehlende Songs je Liste)
 ```
 
 Ein Sync-Lauf:
@@ -236,6 +241,13 @@ Das Herzstück des Abgleichs. Zwei Verantwortlichkeiten:
 
 - **Indexieren** (`build_index`): scannt `MUSIC_DIR` rekursiv, liest pro Datei
   Künstler/Titel bevorzugt aus den Tags (`mutagen`), sonst aus dem Pfad.
+  Scheitert bei MP3 nur die MPEG-Header-Erkennung, werden vorhandene ID3-Tags
+  direkt und ohne Schreibzugriff gelesen; der Wiederherstellungsweg wird
+  protokolliert. Das ist keine Prüfung der vollständigen Audiodaten.
+  Genre-Listen werden an Kommas und Semikolons getrennt. Bei Slash-Genres
+  werden zusätzlich die Bestandteile erfasst; kurze Verbundnamen wie
+  `Pop/Rock` bleiben erhalten. Die Grenze von 160 Zeichen gilt je Genre,
+  nicht für eine komplette Liste. Ungültige Einzelwerte bleiben sichtbar.
 - **Matchen** (`Library.find_match`): findet für einen Chart-Track den besten
   Library-Treffer über einen unscharfen Textvergleich (Details unten).
 
@@ -264,6 +276,25 @@ Steuert, in welcher Reihenfolge die Songs in die `.m3u` geschrieben werden:
   Songs. Da die Playlist aus mehreren Quellen (Deezer + Last.fm) gespeist wird
   und ständig wechselt, ist das oft praktischer.
 
+Für eigene Szenen- und lokale Library-Genre-Playlists sowie `mundart.m3u` kann
+in charts-config unter **Künstler & Szenen → Künstler-Durchmischung** pro
+Playlist eine stabile Künstler-Verteilung eingeschaltet werden. Standard ist
+aus. Gleiche Hauptkünstler stehen dann möglichst nicht direkt hintereinander;
+bei zu wenigen anderen Künstlern sind Wiederholungen unvermeidbar. Die
+Reihenfolge kann sich ändern, wenn Titel oder Quellen wechseln. Der Abgleich
+nutzt den Künstlernamen, einschliesslich einer erkannten `feat.`-/`ft.`-Angabe;
+andere Schreibweisen oder Kooperationen sind nicht garantiert erkannt.
+
+`charts.m3u`, Hitparaden und die aus Deezer-Genre-Charts bzw. externen Quellen
+erzeugten Genre-Playlists behalten ihre Reihenfolge. Hat `mundart.m3u` eine
+aktive Deezer-, Apple- oder Last.fm-Quelle, wird die Mischung dort
+vorsorglich ausgesetzt und im Sync-Log gemeldet: Bei Deezer-Playlists ist
+eine Rangliste nicht sicher auszuschliessen. Mischen ist nur bei ausschliesslich
+aktiven Energy-Quellen möglich. Die Einstellung ändert keine Songs,
+Downloads oder Fehllisten und wirkt erst beim nächsten erfolgreichen Lauf.
+Energy-OWN-Playlists können ebenfalls einzeln gewählt werden; siehe
+[charts-energy](../charts-energy).
+
 Für `newest-first` merkt sich charts-sync pro Song das Datum des **ersten
 Auftauchens** (`first_seen` je Song im State `.charts-sync-state.json`).
 Bekannte Songs behalten ihr Datum, neue bekommen den aktuellen Lauf-Zeitpunkt –
@@ -290,11 +321,15 @@ weggefallene Playlist-Treffer als auch Änderungen an der Liste der fehlenden
 Songs. Der Loop wiederholt den Lauf im konfigurierten Intervall und fängt
 Fehler einzelner Läufe/Quellen ab, damit der Dienst dauerhaft läuft.
 Zusätzlich prüft der Loop alle `RESYNC_CHECK_SECONDS` (Standard 60 s), ob
-`charts-import` ein **Resync-Signal** (`.resync-requested` im `CHARTS_DIR`)
+`charts-import` oder ein erstmals bereitgestellter Energy-Feed ein
+**Resync-Signal** (`.resync-requested` im `CHARTS_DIR`)
 hinterlegt hat, und löst dann sofort einen Lauf aus. So landen frisch
 nachgeladene Songs fast unmittelbar in der Playlist, ohne dass auf das reguläre
 12h-Intervall gewartet werden muss. Der Check ist nur eine Datei-Existenzabfrage
 (praktisch kostenlos); ein echter Lauf passiert nur, wenn das Signal da ist.
+Das bestehende Signal wird **vor** dem Lauf verbraucht. Ein während des
+Scans neu erzeugtes Signal bleibt für den nächsten Durchlauf erhalten; es wird
+nicht nachträglich gelöscht. Mehrere Anfragen vor dem Start werden zusammengefasst.
 
 ---
 
@@ -396,10 +431,9 @@ einer Zusammenfassung wie `X von Y Chart-Tracks in Library gefunden`.
 Navidrome importiert `.m3u`-Dateien aus der Musik-Library automatisch als
 Playlists. Zwei Punkte stellen sicher, dass es klappt:
 
-- **Auto-Import aktiv:** In Navidrome ist `ND_PLAYLISTSPATH` standardmäßig auf
-  die Library gesetzt, der Charts-Ordner liegt darin. Falls du den Pfad
-  eingeschränkt hast, ergänze `Charts` bzw. setze `ND_PLAYLISTSPATH` so, dass
-  `/music/Charts` erfasst wird.
+- **Auto-Import aktiv:** `ND_PLAYLISTSPATH` muss das Playlist-Verzeichnis
+  einschliessen. In diesem Compose-Stack liegen die Playlists im
+  `MUSIC_ROOT/Music`-Ordner; der Containerpfad hängt vom Navidrome-Mount ab.
 - **Scan:** Navidrome erkennt die Playlist beim nächsten Library-Scan. Mit
   `ND_SCANSCHEDULE` (z. B. `1h`) oder einem manuellen „Scan" im Navidrome-UI
   wird sie sichtbar.
@@ -429,7 +463,8 @@ feste Titelliste nicht sauber abbilden. Deshalb schreibt `charts-sync` eine
 ## Aufbau der Pushover-Meldung
 
 Quellenübersicht, Erläuterung und die folgenden Statusangaben sind durch
-Leerzeilen getrennt.
+Leerzeilen getrennt. Fehlgeschlagene Abrufe stehen in einer eigenen Zeile
+direkt unter der betroffenen Quelle.
 
 Unter der Kopfzeile zeigt eine **Übersicht** die Zahlen (`🆕 N neu · ⬇ N fehlen`), wenn beide Kategorien vorkommen (bei einer Kategorie entfällt sie, die Listen-Kopfzeile trägt die Zahl). So bleiben sie sichtbar, wenn die Songlisten gekürzt werden. Der Text hält immer Pushovers 1024-Zeichen-Limit ein (so gemessen, wie Pushover ihn erhält, HTML-escaped). Ist die Liste zu lang, wird nur zwischen ganzen Einträgen gekürzt und mit genau einer Zeile „… und N weitere“ abgeschlossen; Kopfzeile und Übersichtszeile werden nie abgeschnitten.
 
@@ -486,7 +521,7 @@ deduplizierten Liste zusammengeführt werden. Standard sind **zwei** Playlists:
       {"type": "playlist", "source": "658561775", "limit": "all"}
     ],
     "name": "mundart.m3u",
-    "title": "Schweizer Mundart 🇨🇭",
+    "title": "Schweizer Musik 🇨🇭",
     "missing": "missing-mundart.txt",
     "exclude_artists": ["Nemo", "Trauffer"]
   }
@@ -539,7 +574,11 @@ Rechenbeispiel `charts.m3u` (Global Top 100 + Schweiz komplett):
   schweiz-typischen, ohne den globalen Longtail.
 
 `mundart.m3u` enthält die Titel der jeweils konfigurierten Deezer-/Energy-Feeds;
-sie ist kein vollständiges Verzeichnis aller Schweizer Mundart-Künstler.
+der Anzeigename lautet standardmässig „Schweizer Musik 🇨🇭“. Die Herkunft der
+beteiligten Künstler und die Sprache der Songs werden dabei nicht garantiert.
+Eine bereits in `CHARTS` oder `CHARTS_FILE` konfigurierte `title`-Angabe bleibt
+unverändert und muss für die Umbenennung dort angepasst werden.
+Die Playlist ist kein vollständiges Verzeichnis aller Schweizer Mundart-Künstler.
 Deshalb erscheinen Klassiker nur, wenn sie in einem aktiven Feed vorkommen oder
 als Deezer-Künstler manuell ergänzt wurden. Viele reine Mundart-Titel sind über
 slskd nicht in ausreichender Qualität (≥256 kbps) auffindbar und landen daher
@@ -675,7 +714,7 @@ Schlager-Playlist erhalten.
 {
   "sources": [{"type": "playlist", "source": "658561775", "limit": "all"}],
   "name": "mundart.m3u",
-  "title": "Schweizer Mundart 🇨🇭",
+  "title": "Schweizer Musik 🇨🇭",
   "missing": "missing-mundart.txt",
   "exclude_artists": ["Nemo", "Trauffer"]
 }
@@ -744,12 +783,25 @@ Mehrfach zugeordnete Künstler können in mehreren Szenen-Playlists vorkommen;
 der Hauptfilter berücksichtigt weiterhin nur seine Zielszene.
 Szenen-Playlists enthalten nur Bibliothekstreffer. Optional erzeugt der Sync
 eine getrennte Warteschlange `.charts-scene-missing.txt` für fehlende
-Deezer-Top-Titel aktiver, manuell hinzugefügter Künstler in freigegebenen
-Szenen. Das Toplimit pro Szene (1–100 je Künstler, Vorgabe 50) betrifft nur
-diesen Zusatzabruf; andere Feeds können weiterhin Titel beisteuern.
+Deezer-Top-Titel aktiver, verknüpfter Künstler in freigegebenen Szenen.
+Standardmässig werden Szenen einzeln in charts-config freigegeben; dabei
+werden nur manuell hinzugefügte Künstler berücksichtigt. Mit
+`CHARTS_SCENE_AUTO_DOWNLOAD_ENABLED=1` in der `.env` sind stattdessen alle
+aktiven, verknüpften Künstler und Szenen automatisch freigegeben, solange zusätzliche Szenen-M3Us
+aktiviert sind. Ohne explizite Szenenregel gilt ein Limit von 50; gewählte
+Szenenlimits (1–100 je Künstler) haben Vorrang. Die Änderung der `.env`
+erfordert eine Neuerstellung von `charts-sync`. Das Limit betrifft nur diesen
+Zusatzabruf; andere Feeds können weiterhin Titel beisteuern.
 Nach dem Import erscheinen die Treffer beim nächsten Sync.
-Beim Ausschalten bleiben zuvor erzeugte
-Dateien bestehen. Die Übersicht in charts-config kann einzelne Dateien zum
+Beim Ausschalten der globalen Option bleiben zuvor erzeugte Dateien bestehen.
+Einzelne persönliche Szenen und Genre-Playlists lassen sich dagegen in der
+Config pausieren: Beim nächsten Sync entfernt der Dienst die passende verwaltete
+M3U und baut die Fehlliste ohne diese Playlist neu auf. Bis dahin kann die
+Downloadsuche alte Einträge noch verwenden; laufende slskd-Downloads,
+Musikdateien, Regeln und Zuordnungen bleiben erhalten. Reaktivieren erstellt
+die M3U beim nächsten erfolgreichen Sync neu; für persönliche Szenen muss die
+globale Option eingeschaltet sein. Ob eine bereits importierte Playlist auch
+in Navidrome verschwindet, ist vor Ort zu prüfen. Die Übersicht kann Dateien zum
 endgültig löschen: Die zugehörigen Künstler-Zuordnungen und Download-/Genre-Regeln
 werden entfernt; eine noch vorhandene M3U wird beim nächsten Sync gelöscht.
 Danach verschwindet der temporäre Löschauftrag, ohne dauerhafte Sperre.
@@ -768,11 +820,21 @@ ohne festen Prefix. Alle Quellen werden vor der gemeinsamen Szenenausgabe
 gesammelt; fällt ein Feed aus, bleiben die Inhalte der ggf. bereits umbenannten Szenen-M3Us erhalten und die
 Szenen-Downloadliste leer.
 
-**Deezer-Genre-Playlists:** charts-config speichert offizielle `genre_id`,
-`genre_name` und `limit` (1–100, Vorschlag 50) je Playlist in
-`.charts-artist-selection.json`. `/chart/<genre-id>/tracks` liefert die
-Titelmetadaten; nur diese Titel werden gegen die Library abgeglichen, ohne
-lokale Genre-Tags oder Last.fm-Genre-Schätzungen als Auswahlquelle.
+**Genre-Playlists:** charts-config speichert die Regeln in
+`.charts-artist-selection.json`. Bestehende Einzel-Genre-Regeln mit `genre_id`,
+`genre_name` und `limit` bleiben gültig; `/chart/<genre-id>/tracks` liefert
+ihre Titelmetadaten. Neue Regeln dürfen mehrere Deezer-Genre-Charts, öffentliche Deezer-Playlists
+und den optionalen Energy-Xmas-Feed `genre-xmas` mit je eigenem Limit kombinieren.
+Nur Quelltitel werden gegen die Library abgeglichen, ohne lokale Genre-Tags
+oder Last.fm-Genre-Schätzungen als Auswahlquelle. Titel werden quellenübergreifend
+dedupliziert. Ist eine Quelle leer, veraltet,
+ungültig oder nicht verfügbar, bleibt die bestehende Playlist vollständig
+erhalten und die Regel liefert keine neuen Downloadaufträge. Die Energy-Quelle
+benötigt einen passend aktivierten Feed in charts-energy; sie wird nicht
+automatisch eingeschaltet. Bestehende Einzel-Genre- und Szenenregeln bleiben
+unverändert. Config und Sync müssen vor Nutzung neuer Regeln beide aktualisiert
+werden, da sie das gemeinsame Auswahlformat lesen. Für Einrichtung und
+Fehlersuche siehe [Energy Xmas](../charts-energy/README.md#energy-xmas-für-genre-playlists).
 Deezer kann weniger Titel liefern als das Limit. Vorhandene Kopien werden
 über die bisherigen Matching-/Presence-Helfer erkannt, Dateipfade dedupliziert
 und in Chartreihenfolge als `charts-<name>.m3u` mit
@@ -822,10 +884,10 @@ bisherigen M3U. Unveränderte Listen und reine Entfernungen melden nichts.
 | `GENRE_FILTER_SLEEP_MS`| `200`           | Pause zwischen den Genre-Abfragen (ms), schont die Last.fm-API. |
 | `MUSIC_DIR`            | `/music/Music`  | Navidrome-Library-Root. Song-Pfade werden relativ dazu geschrieben. |
 | `PLAYLIST_DIR`         | = `MUSIC_DIR`   | Zielordner der `.m3u`-Playlists (muss Navidrome scannen). |
-| `CHARTS_DIR`           | `/music/Charts` | Ablage der `missing-*.txt` und der State-Datei. |
+| `CHARTS_DIR`           | `/charts` in Compose; `/music/Charts` standalone | Ablage der `missing-*.txt` und der State-Datei. |
 | `SYNC_INTERVAL_HOURS`  | `12`            | Stunden zwischen zwei Läufen. |
 | `RUN_ON_START`         | `1`             | Beim Start sofort synchronisieren. |
-| `RESYNC_CHECK_SECONDS` | `60`            | Wie oft geprüft wird, ob charts-import einen Resync ausgelöst hat (nur Datei-Check, günstig). |
+| `RESYNC_CHECK_SECONDS` | `60`            | Wie oft nach Import-/erstmaligen Energy-Feed-Anforderungen geprüft wird (nur Datei-Check, günstig). |
 | `MATCH_THRESHOLD`      | `87`            | Ähnlichkeitsschwelle 0–100 (höher = strenger). |
 | `ARTIST_MIN_SCORE`     | `60`            | Mindest-Ähnlichkeit des Künstlers, sonst kein Treffer (verhindert falsche Titel-Gleichnamen wie „Van Halen - Jump"). |
 | `IGNORE_COMPILATIONS`  | `1`             | Compilation-Tracks (Various Artists, Bravo Hits, Top 100 …) beim Abgleich ignorieren, damit die Einzelversion nachgeladen wird. `0` = mitzählen. |
@@ -835,7 +897,7 @@ bisherigen M3U. Unveränderte Listen und reine Entfernungen melden nichts.
 | `TZ`                   | `Europe/Zurich` | Zeitzone. |
 | `PUSHOVER_TOKEN`       | *(leer)*        | Optional: Pushover-App-Token. |
 | `PUSHOVER_USER`        | *(leer)*        | Optional: Pushover-User-Key. |
-| `PUSHOVER_DEVICE`      | *(leer)*        | Optional: Ziel-Gerät. Mehrere Geräte kommagetrennt möglich (z.B. `iPhone-Max,Tablet-Anna`) — es wird pro Gerät eine eigene Nachricht gesendet. Alle Geräte gehören zum selben Pushover-Account. Leeres Feld = Zustellung an alle Geräte des Accounts. Ungültige/deaktivierte Gerätenamen werden vor dem Senden automatisch entfernt — sonst stellt Pushover einen unbekannten Namen ersatzweise an **alle** Geräte zu (Doppel-Push). |
+| `PUSHOVER_DEVICE_SYNC` | *(leer)* | Zielgeräte dieses Dienstes in der zentralen `.env`, kommagetrennt. Leer = keine Nachricht; kein globaler Rückfall. Geräte müssen erfolgreich validiert werden. Compose übergibt die Liste intern als `PUSHOVER_DEVICE`. |
 | `PUSHOVER_SOUND`       | `falling`       | Benachrichtigungston für diesen Dienst. Gültige Pushover-Töne: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= still), `vibrate`. Leer = Account-Default (kein `sound`-Feld). Pro Dienst in der `compose.yml` über `PUSHOVER_SOUND_SYNC` überschreibbar. |
 | `PUSHOVER_DEVICES_TTL` | `3600`          | Optional: Cache-Dauer (Sekunden) für die zum Filtern geladene Geräteliste des Accounts. |
 | `NOTIFY_ONLY_ON_CHANGE`| `1`             | Nur benachrichtigen, wenn sich etwas geändert hat: Playlist-Treffer **oder** die Liste der fehlenden Songs. `0` = nach jedem Lauf. |
@@ -902,17 +964,18 @@ großen Hits überschneiden sich ohnehin mit Global/CH).
 |---------------------------------|-------|
 | `/path/to/charts-stack` | Stack-Projektverzeichnis (Compose/Build, alle Dienste). |
 | `/volume2/music/Music`          | Musik-Library + Ablage der `.m3u`-Playlists. |
-| `/volume2/music/Charts`         | Ablage der `missing-*.txt` + State-Datei. |
+| `charts-stack/state`            | Ablage der `missing-*.txt` + State-Datei. |
 
 ### Im Container
 
 | Host (NAS)        | Container   | Zweck |
 |-------------------|-------------|-------|
 | `/volume2/music`  | `/music`    | ganze Musik-Freigabe (Lesen + Schreiben in Unterordner). |
+| `charts-stack/state` | `/charts` | gemeinsame Betriebsdaten. |
 
 Konkret: `MUSIC_DIR`/`PLAYLIST_DIR` = `/music/Music`, `CHARTS_DIR` =
-`/music/Charts`. Der Service liest die Library und schreibt Playlists nach
-`Music/` sowie Fehllisten/State nach `Charts/`. Er läuft als `youruser:users`
+`/charts`. Der Service liest die Library und schreibt Playlists nach
+`Music/` sowie Fehllisten/State nach `state/`. Er läuft als `youruser:users`
 (PUID 1027 / PGID 100), damit die Dateien denselben Eigentümer wie die Musik
 haben.
 
@@ -964,9 +1027,9 @@ versteckte State-Datei (`.charts-sync-state.json`) für die Änderungserkennung.
 ```
 /volume2/music/Music/charts.m3u
 /volume2/music/Music/mundart.m3u
-/volume2/music/Charts/missing.txt
-/volume2/music/Charts/missing-mundart.txt
-/volume2/music/Charts/.charts-sync-state.json
+charts-stack/state/missing.txt
+charts-stack/state/missing-mundart.txt
+charts-stack/state/.charts-sync-state.json
 ```
 
 ### `.m3u` (`charts.m3u`)

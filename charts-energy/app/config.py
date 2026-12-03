@@ -92,6 +92,11 @@ ENERGY_MATCH_INTERVAL_MINUTES = _get_int("ENERGY_MATCH_INTERVAL_MINUTES", 30)
 # interval (0). Exact hitparade inline form (hitparade has no _get_bool helper).
 RUN_ON_START = os.environ.get("RUN_ON_START", "1") == "1"
 
+# First non-empty feed publication requests charts-sync through the same
+# shared signal as charts-import. Routine polling does not request full scans.
+RESYNC_SIGNAL = os.environ.get(
+    "RESYNC_SIGNAL", os.path.join(CHARTS_DIR, ".resync-requested"))
+
 # --- Resync trigger (forward-compat hook; NO producer in v1) ---
 # A dedicated own signal file, like hitparade's, so a just-imported Energy song
 # COULD re-render the OWN playlists promptly. In v1 nothing writes this file
@@ -162,6 +167,7 @@ PUSHOVER_USER = os.environ.get("PUSHOVER_USER", "").strip()
 # Mute Pushover globally for this service (without deleting token/user).
 PUSHOVER_ENABLED = os.environ.get("PUSHOVER_ENABLED", "1") == "1"
 PUSHOVER_DEVICE = os.environ.get("PUSHOVER_DEVICE", "").strip()
+PUSHOVER_DEVICES_TTL = _get_int("PUSHOVER_DEVICES_TTL", 3600)
 # Pushover notification sound. Empty = account default (no sound field in the
 # request). Default for charts-energy: "falling".
 PUSHOVER_SOUND = os.environ.get("PUSHOVER_SOUND", "falling").strip()

@@ -18,7 +18,7 @@ import re
 import stat
 from datetime import datetime
 
-from . import config
+from . import config, playlist_mix
 from .i18n import t
 
 logger = logging.getLogger(__name__)
@@ -107,7 +107,8 @@ def _is_managed_scene(path: str) -> bool:
     return _managed_marker(path) == _SCENE_MARKER
 
 
-def remove_scene_playlist(file_name: str, *, strict: bool = False) -> None:
+def remove_scene_playlist(file_name: str, *, strict: bool = False,
+                          expected_title: str = "") -> None:
     path = _scene_path(file_name)
     if path is None:
         if strict:
@@ -115,6 +116,16 @@ def remove_scene_playlist(file_name: str, *, strict: bool = False) -> None:
         return
     try:
         if _managed_marker(path):
+            if expected_title:
+                from .artist_catalog import normalize_name
+                with open(path, encoding="utf-8", errors="replace") as fh:
+                    fh.readline()
+                    title = fh.readline(512).removeprefix("#PLAYLIST:").strip()
+                if file_name.startswith("mundart-szene-"):
+                    title = title.removeprefix("Mundart: ")
+                    expected_title = expected_title.removeprefix("Mundart: ")
+                if normalize_name(title) != normalize_name(expected_title):
+                    raise ValueError(f"Refusing to delete a playlist owned by another rule: {path}")
             os.unlink(path)
             logger.info("Removed Mundart scene playlist: %s", path)
         elif strict:
@@ -207,7 +218,8 @@ def migrate_scene_playlists(aliases: dict[str, str], skip: set[str]) -> None:
 
 
 def write_scene_playlist(matched: list[tuple[int, str, str, str]],
-                         file_name: str, scene: str) -> list[tuple[int, str, str, str]]:
+                         file_name: str, scene: str, *,
+                         mix: bool = False) -> list[tuple[int, str, str, str]]:
     """Write a managed scene and return tracks absent from its previous M3U."""
     path = _scene_path(file_name)
     if path is None:
@@ -224,12 +236,13 @@ def write_scene_playlist(matched: list[tuple[int, str, str, str]],
     if not managed:
         logger.warning("Skipping unmanaged playlist: %s", path)
         return []
-    write_playlist(matched, file_name, scene, marker=_SCENE_MARKER)
+    write_playlist(playlist_mix.mix_by_artist(matched) if mix else matched,
+                   file_name, scene, marker=_SCENE_MARKER)
     return [entry for entry in matched if _relative_to_music(entry[3]) not in previous_paths]
 
 
 def write_genre_playlist(matched: list[tuple[int, str, str, str]],
-                         file_name: str, title: str) -> None:
+                         file_name: str, title: str, *, mix: bool = False) -> None:
     path = _scene_path(file_name)
     if path is None:
         raise ValueError(f"Invalid or reserved genre playlist: {file_name}")
@@ -239,7 +252,8 @@ def write_genre_playlist(matched: list[tuple[int, str, str, str]],
             raise FileExistsError(f"Refusing to overwrite another playlist: {path}")
     except FileNotFoundError:
         new_file = True
-    write_playlist(matched, file_name, title, marker=_GENRE_MARKER, no_overwrite=new_file)
+    write_playlist(playlist_mix.mix_by_artist(matched) if mix else matched,
+                   file_name, title, marker=_GENRE_MARKER, no_overwrite=new_file)
 
 
 def write_missing(missing: list[tuple[int, str, str]], file_name: str, *,

@@ -10,8 +10,9 @@ Format (see charts-sync/app/playlist.py -> write_missing):
       1. Remi Wolf - Bottle
 
 From this we extract (position, artist, title). Scene queues additionally use
-#SCENES: JSON comments to attach per-song source labels. Other comments and
-blank lines are ignored.
+#SCENES: JSON comments to attach per-song source labels. Direct Energy queues
+use #ENERGY_CHANNELS: JSON comments while retaining their primary source.
+Other comments and blank lines are ignored.
 """
 
 import json
@@ -60,17 +61,34 @@ def parse_missing_file(path: str) -> list[tuple[int, str, str]]:
 
 
 def _parse_missing_entries(path: str) -> list[tuple[int, str, str, list[str]]]:
+    from . import config
     if not os.path.isfile(path):
         logger.warning(t("download.missing.file_not_found", path=path))
         return []
 
     scene_queue = source_label(path) == SCENE_SOURCE
+    energy_queue = (source_label(path).startswith("energy-")
+                    or source_label(path) == source_label(config.ENERGY_LIBRARY_MISSING_FILE))
     default_sources = [SCENE_LABEL_PREFIX + t("download.source.scene_tracks")
                        if scene_queue else source_label(path)]
     sources = default_sources
     entries: list[tuple[int, str, str, list[str]]] = []
     with open(path, "r", encoding="utf-8") as fh:
         for line_number, line in enumerate(fh, 1):
+            if energy_queue and line.startswith("#ENERGY_CHANNELS:"):
+                try:
+                    channels = json.loads(line.removeprefix("#ENERGY_CHANNELS:").strip())
+                    if (not isinstance(channels, list) or not channels
+                            or any(not isinstance(channel, str) or not channel.strip()
+                                   or any(ord(char) < 32 for char in channel)
+                                   for channel in channels)):
+                        raise ValueError("Invalid Energy channel names")
+                    sources = default_sources + list(dict.fromkeys(
+                        "Energy: " + channel.strip() for channel in channels))
+                except ValueError:
+                    logger.error(t("download.missing.invalid_channels", path=path, line=line_number))
+                    sources = []
+                continue
             if scene_queue and line.startswith("#SCENES:"):
                 try:
                     scenes = json.loads(line.removeprefix("#SCENES:").strip())

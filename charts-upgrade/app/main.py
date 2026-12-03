@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import time
+from datetime import datetime
 
 from . import (config, library, manifest, notify, notify_budget, quality, slsk,
                state, status)
@@ -173,6 +174,10 @@ def _notify_missing_metadata() -> None:
                 or not isinstance(report.get("songs"), list)
                 or not isinstance(report.get("generated_at"), str)):
             raise ValueError("Invalid metadata report")
+        snapshot = datetime.fromisoformat(report["generated_at"])
+        if snapshot.tzinfo is None:
+            raise ValueError("Metadata snapshot timestamp has no timezone")
+        date = snapshot.astimezone().strftime(t("upgrade.metadata.date_format"))
         counts = {"year": 0, "album": 0, "track": 0, "unreadable": 0}
         for song in report["songs"]:
             if not isinstance(song, dict):
@@ -191,8 +196,9 @@ def _notify_missing_metadata() -> None:
         return
     if not any(counts.values()):
         return
-    notify.send(t("upgrade.metadata.title"),
-                t("upgrade.metadata.summary", **counts, date=report["generated_at"]))
+    heading = t("upgrade.metadata.title")
+    summary = t("upgrade.metadata.summary", **counts, date=date)
+    notify.send(t("upgrade.notify.title_live"), f"<b>{heading}</b>\n{summary}")
 
 
 def _download_first_working(client, candidates):

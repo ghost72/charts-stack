@@ -266,6 +266,17 @@ _COMPILATION_MARKERS = {"various", "variousartists", "va"}
 _COMPILATION_ALBUM_MARKERS = (
     "top 100", "bravo hits", "kuschelrock", "sampler", "best of", "mastermix",
 )
+_SAMPLER_ALBUM_MARKERS = ("bravo hits", "kuschelrock", "sampler")
+
+
+def is_sampler_path(path: str) -> bool:
+    """Recognize obvious compilation directories without classifying the music root."""
+    relative = os.path.relpath(path, config.MUSIC_DIR)
+    for component in relative.split(os.sep)[:-1]:
+        if (_artist_key(component) in _COMPILATION_MARKERS | {"verschiedeneinterpreten"}
+                or any(marker in component.casefold() for marker in _SAMPLER_ALBUM_MARKERS)):
+            return True
+    return False
 
 # Lidarr '<Album> (YYYY)' album-folder suffix and the leading 'NN - Title'
 # track-name pattern - either marks an album-managed file (not a stack single).
@@ -771,7 +782,7 @@ def add_index_entry(path: str, artist: str, title: str) -> None:
         _index.append(rec)
 
 
-def search(query: str, limit: int = 20) -> list[dict]:
+def search(query: str, limit: int = 20, *, exclude_samplers: bool = False) -> list[dict]:
     """
     Case-insensitive, accent-folded SUBSTRING search over the index.
 
@@ -802,7 +813,8 @@ def search(query: str, limit: int = 20) -> list[dict]:
     index = build_search_index(config.MUSIC_DIR)
     out: list[dict] = []
     for rec in index:
-        if _matches(rec, folded, sfolded):
+        if _matches(rec, folded, sfolded) and (
+                not exclude_samplers or not is_sampler_path(rec["path"])):
             out.append(rec)
             if len(out) >= limit:
                 break

@@ -16,6 +16,7 @@ import logging
 import time
 import uuid
 
+import requests
 import slskd_api
 
 from . import config
@@ -30,6 +31,10 @@ logger = logging.getLogger(__name__)
 
 class SlskdError(Exception):
     """Error communicating with slskd."""
+
+
+class SlskdSearchRejected(SlskdError):
+    """slskd rejected an individual search request."""
 
 
 def connect() -> "slskd_api.SlskdClient":
@@ -79,6 +84,23 @@ def _is_mp3(f: dict) -> bool:
     return ext == "mp3"
 
 
+def _wait_for_search_completion(client, search_id: str, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            state = client.searches.state(search_id)
+            if not isinstance(state, dict):
+                raise ValueError("Invalid search state")
+        except (requests.RequestException, ValueError) as exc:
+            logger.error(t("download.slsk.search_state_failed", id=search_id, error=exc))
+            raise SlskdError(str(exc)) from exc
+        # isComplete is persisted before slskd's final responses/endedAt update.
+        if state.get("isComplete") and state.get("endedAt"):
+            return True
+        time.sleep(1)
+    return False
+
+
 def _run_search(client, query: str) -> str | None:
     """
     Starts a search and waits for completion. Returns the search ID.
@@ -93,20 +115,27 @@ def _run_search(client, query: str) -> str | None:
             searchTimeout=config.SEARCH_TIMEOUT_MS,
             minimumResponseFileCount=1,
         )
+    except requests.HTTPError as e:
+        logger.error(t("download.slsk.search_failed", query=query, error=e))
+        if e.response is not None and e.response.status_code == 400:
+            raise SlskdSearchRejected(str(e)) from e
+        raise SlskdError(str(e)) from e
     except Exception as e:
         logger.error(t("download.slsk.search_failed", query=query, error=e))
         raise SlskdError(str(e)) from e
 
-    # Wait for completion (state.isComplete), at most SEARCH_WAIT_SECONDS.
-    deadline = time.time() + config.SEARCH_WAIT_SECONDS
-    while time.time() < deadline:
+    if not _wait_for_search_completion(client, search_id, config.SEARCH_WAIT_SECONDS):
+        logger.warning(t("download.slsk.search_timeout", query=query, id=search_id))
         try:
-            state = client.searches.state(search_id)
-        except Exception:
-            break
-        if state and state.get("isComplete"):
-            break
-        time.sleep(1)
+            if not client.searches.stop(search_id):
+                raise ValueError("Search stop was not accepted")
+        except (requests.RequestException, ValueError) as exc:
+            logger.error(t("download.slsk.search_state_failed", id=search_id, error=exc))
+            raise SlskdError(str(exc)) from exc
+        if not _wait_for_search_completion(client, search_id, 5):
+            message = t("download.slsk.search_unfinished", query=query, id=search_id)
+            logger.error(message)
+            raise SlskdError(message)
     return search_id
 
 
@@ -212,9 +241,11 @@ def _search_and_collect(client, query: str) -> list[dict]:
         raise SlskdError(str(e)) from e
     finally:
         try:
-            client.searches.delete(search_id)
-        except Exception:
-            pass
+            if not client.searches.delete(search_id):
+                logger.warning(t("download.slsk.search_cleanup_failed", id=search_id,
+                                 error="Deletion was not accepted"))
+        except requests.RequestException as exc:
+            logger.warning(t("download.slsk.search_cleanup_failed", id=search_id, error=exc))
 
 
 def find_candidates(client, artist: str, title: str,

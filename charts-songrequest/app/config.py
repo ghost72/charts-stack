@@ -109,6 +109,7 @@ MUSIC_DIR = os.environ.get("MUSIC_DIR", "/music/Music")
 # IMPORTANT: must point at the same file that charts-import reads so the
 # manually requested song gets filed cleanly on the next import run.
 MANIFEST_FILE = os.environ.get("MANIFEST_FILE", "/charts/.charts-manifest.json")
+DOWNLOADS_DIR = os.environ.get("DOWNLOADS_DIR", "")
 
 # Playlist label for the manifest (shows up in the charts-import message).
 MANUAL_SOURCE_LABEL = os.environ.get("MANUAL_SOURCE_LABEL", "manuell")

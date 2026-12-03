@@ -29,6 +29,7 @@ from html import escape
 from . import (backfill, cleanup, config, importer, lidarr, notify,
                notify_budget, status)
 from .i18n import t
+from .source_labels import label_for
 
 logging.basicConfig(
     level=logging.INFO,
@@ -56,15 +57,12 @@ def run_once() -> dict:
         _release_rejected(rejected)
 
     if imported:
+        _request_resync()
+        if any(_is_hitparade_source(src) for _t, src, *_rest in imported):
+            _request_hitparade_resync()
         _notify_imported(imported)
         _notify_manual_available(imported)
         _unmonitor_in_lidarr(imported)
-        _request_resync()
-        # Additionally signal charts-hitparade only when a hitparade-relevant
-        # song landed, so the expensive hitparade library rescan is not run for
-        # imports that cannot change hitparade.m3u.
-        if any(_is_hitparade_source(src) for _t, src, *_rest in imported):
-            _request_hitparade_resync()
 
     if rejected:
         _notify_rejected(rejected)
@@ -313,7 +311,7 @@ def _notify_imported(imported: "list[tuple[str, str, str, str, str, str]]") -> N
     # Group songs by playlist (order: largest group first).
     groups: dict[str, list[str]] = {}
     for path, source, artist, song_title, _album, _dev in imported:
-        label = escape(source or t("import.notify.unknown_source"))
+        label = source or t("import.notify.unknown_source")
         if artist and artist.strip() and song_title and song_title.strip():
             item = t("import.notify.imported_entry", artist=artist, title=song_title)
         else:
@@ -327,7 +325,7 @@ def _notify_imported(imported: "list[tuple[str, str, str, str, str, str]]") -> N
     # label and the header the count; 2: one line; 3+: one per line). Each line
     # is italic on its own so the tags never span a newline.
     overview = notify_budget.overview_line(
-        [t("import.breakdown.item", count=len(songs), label=label)
+        [t("import.breakdown.item", count=len(songs), label=label_for(label)[1])
          for label, songs in ordered])
     head = [t("import.notify.imported_header", count=count)]
     head.extend(t("import.notify.imported_breakdown", breakdown=line)
@@ -337,7 +335,8 @@ def _notify_imported(imported: "list[tuple[str, str, str, str, str, str]]") -> N
     # Capped at 10 songs total (keep the Pushover message short).
     message = _capped_message(
         head,
-        [(["", t("import.notify.imported_group", label=label)], songs)
+        [(["", label_for(label)[0] + " "
+           + t("import.notify.imported_group", label=label_for(label)[1])], songs)
          for label, songs in ordered],
         10)
     notify.send(title, message)
@@ -364,7 +363,7 @@ def _notify_manual_available(imported: "list[tuple[str, str, str, str, str, str]
         if album and album != title:
             msg_lines.append(t("import.notify.manual_album", album=album))
         if source:
-            msg_lines.append(t("import.notify.manual_requested_via", source=source))
+            msg_lines.append(t("import.notify.manual_requested_via", source=label_for(source)[1]))
         msg_lines.append("")
         msg_lines.append(t("import.notify.manual_ready"))
 
@@ -376,8 +375,6 @@ def _notify_manual_available(imported: "list[tuple[str, str, str, str, str, str]
         # sound that THEIR requested song has arrived.
         notify.send(push_title, "\n".join(msg_lines), device=notify_device,
                     sound=config.PUSHOVER_SOUND_MANUAL)
-        logger.info(t("import.notify.manual_sent", device=notify_device,
-                      artist=artist, title=title))
 
 
 def _next_run_iso() -> str:

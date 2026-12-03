@@ -67,6 +67,39 @@ def _is_stale(generated: str) -> bool:
     return gen < cutoff
 
 
+def load_required(theme: str, limit: int) -> list[ChartTrack]:
+    """Strictly load a complete, fresh feed for a managed source playlist."""
+    try:
+        with open(_feed_path(theme), encoding="utf-8") as fh:
+            data = json.load(fh)
+        if (not isinstance(data, dict) or data.get("version") != 1
+                or data.get("theme") != theme or not isinstance(data.get("generated"), str)
+                or not isinstance(data.get("tracks"), list)):
+            raise ValueError("invalid feed")
+        generated = datetime.fromisoformat(data["generated"])
+        if (generated.tzinfo is None or _is_stale(data["generated"])
+                or generated > datetime.now(timezone.utc) + timedelta(minutes=5)):
+            raise ValueError("stale or invalid feed timestamp")
+        tracks = []
+        seen = set()
+        for item in data["tracks"]:
+            if (not isinstance(item, dict) or not isinstance(item.get("artist"), str)
+                    or not isinstance(item.get("title"), str)):
+                raise ValueError("invalid feed track")
+            artist, title = item["artist"].strip(), item["title"].strip()
+            if (not artist or not title or any(c in artist or c in title for c in "\r\n")):
+                raise ValueError("invalid feed track")
+            key = (artist.casefold(), title.casefold())
+            if key not in seen:
+                seen.add(key)
+                tracks.append(ChartTrack(len(tracks) + 1, artist, title))
+        if not tracks:
+            raise ValueError("empty feed")
+        return tracks[:limit]
+    except (OSError, ValueError, TypeError) as error:
+        raise ValueError(f"Energy feed {theme} unavailable: {error}") from error
+
+
 def load(theme: str) -> list[ChartTrack]:
     """
     Read the handoff file for a theme and return its tracks as ChartTrack

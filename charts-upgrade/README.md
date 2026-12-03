@@ -6,6 +6,10 @@ Räumt den **Altbestand** der Navidrome-Library qualitativ auf. Findet Songs mit
 schlechter Qualität und lädt eine echte bessere Version nach – ersetzt aber
 **nur**, wenn die neue Datei nachweislich besser ist.
 
+Auch Upgrade-Suchen warten auf gespeicherte slskd-Ergebnisse. Ein unbestätigter
+Suchabschluss wird als Fehler gemeldet und der Suchdatensatz nicht gelöscht:
+[Suchabschluss und Diagnose](../slskd/README.md#suchabschluss-und-fehlerdiagnose).
+
 Zwei Arten von „schlecht" werden erkannt:
 
 1. **Niedrige Bitrate** – die Datei ist ehrlich unter `BAD_BITRATE` (z.B. ein
@@ -110,14 +114,14 @@ cp .env.example .env
 # mindestens SLSKD_API_KEY setzen. Pushover optional.
 ```
 
-Für `PUSHOVER_DEVICE` sind mehrere Geräte kommagetrennt möglich (z.B.
+Für `PUSHOVER_DEVICE_UPGRADE` in der zentralen `.env` sind mehrere Geräte kommagetrennt möglich (z.B.
 `iPhone-Max,Tablet-Anna`) — es wird pro Gerät eine eigene Nachricht
 gesendet. Alle Geräte gehören zum selben Pushover-Account. Leeres Feld =
-Zustellung an alle Geräte des Accounts. Ungültige/deaktivierte Gerätenamen
+keine Nachricht, ohne globalen Rückfall. Ungültige/deaktivierte Gerätenamen
 werden vor dem Senden automatisch entfernt — sonst stellt Pushover einen
 unbekannten Namen ersatzweise an **alle** Geräte zu (Doppel-Push). Die dafür
 geladene Geräteliste wird `PUSHOVER_DEVICES_TTL` Sekunden gecacht (Default
-`3600`).
+`3600`). Schlägt die Validierung fehl, wird nicht gesendet.
 
 `PUSHOVER_SOUND` steuert den Benachrichtigungston dieses Dienstes
 (Code-Default `cosmic`). Gültige Pushover-Töne: `pushover, magic, cosmic,
@@ -191,7 +195,7 @@ Library spürbar. Deshalb:
 | Host-Pfad | Zweck |
 |-----------|-------|
 | `/volume2/music/Music` | Navidrome-Library (read-only gescannt) |
-| `/volume2/music/Charts` | geteilter Ordner: State, Manifest, slskd-Downloads |
+| `charts-stack/state` | gemeinsamer State und Manifest |
 | `/volume2/music/Music/.charts-trash/` | Papierkorb ersetzter Versionen (charts-import, reversibel) |
 
 ## Betrieb
@@ -209,9 +213,14 @@ sudo docker compose down
 
 ## Aufbau der Pushover-Meldung
 
-Zusätzlich meldet Upgrade bei offenen Metadaten die Anzahl je Feld und
-unlesbare Tags aus dem letzten datierten Import-Nachlauf. Die vollständige
+Zusätzlich meldet Upgrade bei offenen Metadaten unter dem Titel
+`⬆️ charts-upgrade` mit der Überschrift `🏷️ Fehlende Metadaten` die Anzahl
+je Feld und unlesbare Tags aus dem letzten datierten Import-Nachlauf. Die vollständige
 Liste und manuelle Korrektur stehen in charts-config im Tag-Editor. Die Zahlen
 betreffen passende Manifest-MP3s und können bis zum nächsten Nachlauf veralten.
+Jahr, Album, Tracknummer und unlesbare Tags stehen jeweils auf einer eigenen
+Zeile. Der Stand wird in lokaler Dienst-Zeit mit Zeitzone, ohne ISO-Bruchteile
+angezeigt. Der Hinweis nennt ausdrücklich die manuelle Ergänzung/Korrektur in
+charts-config → Tag-Editor; dadurch werden keine Dateien automatisch geändert.
 
 Jeder Song ist ein unteilbarer Dreizeilen-Eintrag (Song, Grund, Leerzeile) und wird nie zerschnitten; das 15-Einträge-Limit behält seinen eigenen Hinweis. Der Text hält immer Pushovers 1024-Zeichen-Limit ein (so gemessen, wie Pushover ihn erhält, HTML-escaped). Ist die Liste zu lang, wird nur zwischen ganzen Einträgen gekürzt und mit genau einer Zeile „… und N weitere“ abgeschlossen; Kopfzeile und Übersichtszeile werden nie abgeschnitten.

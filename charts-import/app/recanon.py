@@ -71,12 +71,29 @@ def _chown(path: str) -> None:
         pass
 
 
+def _rename_conflict(src: str, dst: str) -> "str | None":
+    if src == dst:
+        return None
+    if not os.path.exists(src):
+        return src if os.path.lexists(src) else None
+    if os.path.lexists(dst):
+        if not os.path.exists(dst) or not os.path.samefile(src, dst):
+            return dst
+        # samefile follows symlinks; the directory entries must also match.
+        if not os.path.samestat(os.lstat(src), os.lstat(dst)):
+            return dst
+    if src.lower() == dst.lower() and os.path.lexists(src + ".recanontmp"):
+        return src + ".recanontmp"
+    return None
+
+
 def _rename(src: str, dst: str, dry: bool, log) -> bool:
     if src == dst or not os.path.exists(src):
         return False
     casing_only = src.lower() == dst.lower()
-    if not casing_only and os.path.exists(dst):
-        log(t("import.recanon.target_exists", dst=dst))
+    conflict = _rename_conflict(src, dst)
+    if conflict:
+        log(t("import.recanon.target_exists", dst=conflict))
         return False
     if dry:
         log(t("import.recanon.dry_rename", src=src, dst=dst))
@@ -95,13 +112,20 @@ def _rename(src: str, dst: str, dry: bool, log) -> bool:
 def _find_audio(album_dir: str, title: str) -> "str | None":
     if not os.path.isdir(album_dir):
         return None
+    fallbacks = []
     for name in os.listdir(album_dir):
         if name == "@eaDir":
             continue
         base, ext = os.path.splitext(name)
-        if ext.lower() in config.AUDIO_EXTENSIONS and base.lower() == title.lower():
+        if ext.lower() not in config.AUDIO_EXTENSIONS:
+            continue
+        if base == title:
             return os.path.join(album_dir, name)
-    return None
+        if base.lower() == title.lower():
+            fallbacks.append(os.path.join(album_dir, name))
+    if len(fallbacks) > 1:
+        raise FileExistsError(album_dir)
+    return fallbacks[0] if fallbacks else None
 
 
 def clear_cache_for(items: "list[dict]") -> int:
@@ -162,17 +186,45 @@ def recanonicalize_entry(entries: dict, key: str, meta: dict, music: str,
 
     old_artist_dir = os.path.join(music, safe_old_a)
     new_artist_dir = os.path.join(music, safe_new_a)
-    if safe_old_a != safe_new_a:
-        _rename(old_artist_dir, new_artist_dir, dry_run, log)
+    source_artist_dir = old_artist_dir if os.path.isdir(old_artist_dir) else new_artist_dir
+    source_old_album = os.path.join(source_artist_dir, safe_old_t)
+    source_new_album = os.path.join(source_artist_dir, safe_new_t)
+    source_album = source_old_album if os.path.isdir(source_old_album) else source_new_album
+    try:
+        source_file = _find_audio(source_album, safe_old_t) or _find_audio(source_album, safe_new_t)
+    except FileExistsError:
+        log(t("import.recanon.audio_ambiguous", dir=source_album))
+        return "noop"
+    if not source_file:
+        log(t("import.recanon.audio_not_found", dir=source_album))
+        return "noop"
+    source_new_file = os.path.join(source_album, safe_new_t + os.path.splitext(source_file)[1])
+    # Check every destination before moving any parent directory.
+    for src, dst in ((old_artist_dir, new_artist_dir),
+                     (source_old_album, source_new_album),
+                     (source_file, source_new_file)):
+        conflict = _rename_conflict(src, dst)
+        if conflict:
+            log(t("import.recanon.target_exists", dst=conflict))
+            return "noop"
+
+    if safe_old_a != safe_new_a and os.path.exists(old_artist_dir):
+        if not _rename(old_artist_dir, new_artist_dir, dry_run, log):
+            return "noop"
     base_artist_dir = new_artist_dir if os.path.isdir(new_artist_dir) else old_artist_dir
 
     old_album_dir = os.path.join(base_artist_dir, safe_old_t)
     new_album_dir = os.path.join(base_artist_dir, safe_new_t)
-    if safe_old_t != safe_new_t:
-        _rename(old_album_dir, new_album_dir, dry_run, log)
+    if safe_old_t != safe_new_t and os.path.exists(old_album_dir):
+        if not _rename(old_album_dir, new_album_dir, dry_run, log):
+            return "noop"
     target_album_dir = new_album_dir if os.path.isdir(new_album_dir) else old_album_dir
 
-    f = _find_audio(target_album_dir, old_t) or _find_audio(target_album_dir, new_t)
+    try:
+        f = _find_audio(target_album_dir, safe_old_t) or _find_audio(target_album_dir, safe_new_t)
+    except FileExistsError:
+        log(t("import.recanon.audio_ambiguous", dir=target_album_dir))
+        return "noop"
     if not f:
         log(t("import.recanon.audio_not_found", dir=target_album_dir))
         return "noop"
@@ -180,7 +232,8 @@ def recanonicalize_entry(entries: dict, key: str, meta: dict, music: str,
     ext = os.path.splitext(f)[1]
     new_file = os.path.join(target_album_dir, safe_new_t + ext)
     if os.path.basename(f).lower() != os.path.basename(new_file).lower():
-        _rename(f, new_file, dry_run, log)
+        if not _rename(f, new_file, dry_run, log):
+            return "noop"
     target_file = new_file if os.path.isfile(new_file) else f
 
     if not dry_run:

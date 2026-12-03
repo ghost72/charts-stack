@@ -86,7 +86,7 @@ Erholungs-/Cooldown-Logik wie die Container (ein Status-Fehler ist ein echtes
 Problem), aber einen **eigenen Marker-Namespace** (`st-…`), damit sie sich mit
 den anderen beiden Maschinen nicht in die Quere kommt. Dafür mountet die
 `compose.yml` das Status-Verzeichnis **read-only** in den Container
-(`${MUSIC_ROOT}/Charts/.charts-status` → `/charts/.charts-status:ro`) – dieselbe
+(`./state` → `/charts:ro`, mit `.charts-status/`) – dieselbe
 Host-Quelle, die auch Dashboard und charts-energy nutzen.
 
 - `WATCH_STATUS_ENABLED` (Default `1`) schaltet die ganze Status-Schleife
@@ -165,7 +165,7 @@ Entwarnung:
 | `APPLE_CHARTS_ENABLED` | `0` | Optionaler Apple-Charts-Check mit derselben Ausfall-/Entwarnungslogik |
 | `APPLE_CHARTS_COUNTRY` | `ch` | Überwachtes Länderkürzel, passend zum Apple-Feed |
 | `PUSHOVER_TOKEN` / `PUSHOVER_USER` | – | ohne diese nur Log, keine Meldung |
-| `PUSHOVER_DEVICE` | *(leer)* | Optional: Ziel-Gerät. Mehrere Geräte kommagetrennt möglich (z.B. `iPhone-Max,Tablet-Anna`) — es wird pro Gerät eine eigene Nachricht gesendet. Alle Geräte gehören zum selben Pushover-Account. Leeres Feld = Zustellung an alle Geräte des Accounts. Ungültige/deaktivierte Gerätenamen werden vor dem Senden automatisch entfernt — sonst stellt Pushover einen unbekannten Namen ersatzweise an **alle** Geräte zu (Doppel-Push). |
+| `PUSHOVER_DEVICE_WATCHDOG` | *(leer)* | Alarmempfänger in der zentralen `.env`, kommagetrennt. Leer = keine Alarme! Kein globaler Rückfall; fehlgeschlagene Gerätevalidierung verhindert den Versand. |
 | `PUSHOVER_SOUND` | `siren` | Benachrichtigungston für die Watchdog-Alarme. Gültige Pushover-Töne: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= still), `vibrate`. Leer = Account-Default. Über `PUSHOVER_SOUND_WATCHDOG` in der `compose.yml` überschreibbar. |
 | `PUSHOVER_DEVICES_TTL` | `3600` | Optional: Cache-Dauer (Sekunden) für die zum Filtern geladene Geräteliste des Accounts. |
 

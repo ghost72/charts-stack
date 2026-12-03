@@ -32,9 +32,7 @@ def _valid_pushover_devices(client: httpx.Client):
     before sending against the account's real device list (users/validate.json
     returns it in the `devices` field).
 
-    Return: set of valid names, or None if the list could not be determined
-    (then we do NOT filter – fail-open, so an API problem does not suppress
-    notifications entirely)."""
+    Return valid names or None; failed validation suppresses delivery."""
     global _pushover_devices_cache, _pushover_devices_ts
     now = time.time()
     if _pushover_devices_cache is not None and (now - _pushover_devices_ts) < config.PUSHOVER_DEVICES_TTL:
@@ -46,13 +44,14 @@ def _valid_pushover_devices(client: httpx.Client):
         )
         if resp.status_code == 200:
             payload = resp.json()
-            devs = payload.get("devices")
-            if isinstance(devs, list):
-                _pushover_devices_cache = {str(d) for d in devs}
+            devs = payload.get("devices") if isinstance(payload, dict) else None
+            if (isinstance(devs, list) and payload.get("status") == 1
+                    and all(isinstance(d, str) for d in devs)):
+                _pushover_devices_cache = set(devs)
                 _pushover_devices_ts = now
                 return _pushover_devices_cache
         logger.warning(t("notify.devices.load_failed", status=resp.status_code))
-    except Exception as e:
+    except (httpx.HTTPError, ValueError) as e:
         logger.warning(t("notify.devices.unreachable", error=e))
     return None
 
@@ -88,8 +87,7 @@ def send(title: str, message: str) -> None:
     # PUSHOVER_DEVICE may be a comma-separated list of device names. The
     # Pushover API accepts only ONE device name per request in the device
     # field, so send a separate message per device. All devices belong to the
-    # same Pushover account. Empty => [""] => one request without a device field
-    # => all devices of the account.
+    # same Pushover account. Empty means no delivery.
     # Split/strip the comma-separated list, remove duplicates (keep order).
     requested = []
     seen = set()
@@ -99,6 +97,10 @@ def send(title: str, message: str) -> None:
             seen.add(d)
             requested.append(d)
 
+    if not requested:
+        logger.info(t("notify.devices.empty", title=title))
+        return
+
     try:
         with httpx.Client(timeout=15.0) as client:
             # Filter against the account's real device list (prevents Pushover's
@@ -106,6 +108,9 @@ def send(title: str, message: str) -> None:
             # devices are requested AND the list could be fetched.
             if requested:
                 valid = _valid_pushover_devices(client)
+                if valid is None:
+                    logger.error(t("notify.devices.validation_failed", title=title))
+                    return
                 if valid is not None:
                     dropped = [d for d in requested if d not in valid]
                     if dropped:
@@ -119,9 +124,7 @@ def send(title: str, message: str) -> None:
                                        devices=", ".join(dropped), title=title))
                         return
 
-            # Empty request (device was empty) => one request without a device
-            # field => all devices of the account.
-            devices = requested or [""]
+            devices = requested
             for dev in devices:
                 data = dict(payload)
                 if dev:
@@ -133,5 +136,5 @@ def send(title: str, message: str) -> None:
                 else:
                     logger.error(t("notify.send_failed",
                                    status=resp.status_code, target=target, error=resp.text))
-    except Exception as e:
+    except (httpx.HTTPError, ValueError) as e:
         logger.error(t("notify.exception", error=e))

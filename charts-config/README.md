@@ -1,9 +1,77 @@
 # charts-config
 
+## Künstler-Durchmischung
+
+Unter **Künstler & Szenen → Künstler-Durchmischung** kann die Reihenfolge pro
+eigener Playlist geändert werden; standardmässig ist jede Option aus. Die
+Übersicht zeigt die Schweizer Hauptplaylist, Szenen, lokale Genre-Regeln und
+vorhandene Energy-OWN-M3Us. Charts, Hitparaden und Genre-Playlists aus
+Ranglisten oder externen Quellen sind ausgeschlossen. Die Schweizer
+Hauptplaylist wird nur bei ausschliesslich aktiven Energy-Quellen durchmischt.
+Bei Deezer-, Apple- oder Last.fm-Quellen bleibt die Reihenfolge vorsorglich
+geschützt (Warnung im Sync-Log). Die Einstellung wird im bestehenden Künstler-Selection-State
+gespeichert und beim nächsten erfolgreichen Lauf des jeweiligen Dienstes
+angewandt. Navidrome muss die aktualisierte M3U einlesen; ein Player kann
+zusätzlich eine eigene Sortierung verwenden. Details im
+[charts-sync-README](../charts-sync/README.md#playlist-reihenfolge-playlist_order).
+
+## Fehlende Songs und Zuordnungen
+
+Der Tab **Fehlende Songs** zeigt Fehllisten als Momentaufnahmen mit Quelle und
+Dateizeit. Konfigurierte, hier nicht erreichbare Listen werden gemeldet.
+Suchversuche und an slskd übergebene Aufträge stammen aus dem Download-State:
+„offen / Status unbekannt“ bedeutet nicht zwingend „noch nie gesucht“;
+„übergeben“ belegt keinen erfolgreichen Download. Es gibt Suche und Filter
+sowie eine Kopierfunktion für Künstler und Titel.
+Nicht für den Downloader konfigurierte Listen und global ausgeschlossene
+Künstler werden separat gekennzeichnet.
+
+Library-Suchergebnisse und bereits zugeordnete Dateien können mit Play/Pause
+angehört werden. Das nutzt den vorhandenen Audio-Endpunkt und erfordert
+`TAGEDITOR_AUDIO_ENABLED=1`; dieser ist standardmässig aus. Vor der Aktivierung
+den Sicherheitshinweis zum Audio-Endpunkt im Abschnitt Tag-Editor beachten.
+Ein fehlender Song ohne Library-Datei hat keine Hörprobe. Offensichtliche
+Sampler-Ordner wie Various Artists, Bravo Hits und Kuschelrock werden bei der
+Zuordnungssuche ausgeblendet; Fehllisten blenden nur eindeutig so bezeichnete
+Künstler aus, da ihnen Album- und Pfadangaben fehlen. Die Herkunftsangabe ist
+ein Hinweis, kein sicherer Nachweis; unbekannte Treffer bleiben auswählbar.
+
+Für einen Eintrag kann eine vorhandene Library-Datei nach Suche und Bestätigung
+global zugeordnet werden. Die Zuordnung gilt für die gleiche Schreibweise von
+Künstler und Titel (Gross-/Kleinschreibung und Leerraum werden vereinheitlicht)
+über alle Quellen, bleibt gespeichert und kann geändert oder entfernt werden.
+Playlist-Dienste verwenden beim nächsten Lauf die gewählte Datei; die anderen
+Quelldienste behandeln sie als vorhanden. Der Downloader prüft die Zuordnung
+auch bei älteren Fehllisten. Bereits gestartete Transfers werden nicht
+abgebrochen. Musikdateien und Tags bleiben unverändert.
+
+Die Datei muss innerhalb von `MUSIC_DIR` liegen. Eine entfernte oder verschobene
+Datei wird als nicht verfügbar angezeigt; danach greift wieder das normale
+Matching und ggf. der Download. Manche Quellen wie Flashback schreiben
+Fehllisten nur bei neuen Beobachtungen; ihre alten Momentaufnahmen können
+deshalb noch zugeordnete Titel enthalten. `state/.charts-song-mappings.json`
+gehört zum persistenten State und muss mit diesem gesichert werden.
+
 Passwortgeschützte Konfig-Weboberfläche für den charts-stack (Standard-Port
 `5058`). Quellen-Finder und Energy-Kanal-Browser erzeugen Snippets, ohne
 `.env` oder `charts.json` zu ändern. Das Künstler-Panel verwaltet separat die
 Künstler, Szenen und Genre-Playlists; der Tag-Editor ändert ausgewählte Musikdateien.
+
+Alle Eingabefelder, einschließlich Toolbar-Filtern und Auswahllisten, verwenden
+das dunkle Theme mit sichtbarem Tastaturfokus. Hauptaktionen sind blau,
+Abbrechen/Neu laden neutral, Entfernen rot und Aktivieren/Wiederherstellen grün.
+Tab- und Abschnittstitel sind Config-weit hellblau hervorgehoben.
+Im `.env`-Editor folgen auf die erforderlichen Einstellungen zuerst Benutzer /
+Berechtigungen, slskd und Sprache. Danach sind Oberflächen, Quellen, Download /
+Import und Benachrichtigungen thematisch gruppiert. Die Anzeigereihenfolge
+ändert weder die Vorlage noch gespeicherte Werte.
+`TZ` wird zusätzlich als Zeitzone bezeichnet; der Variablenname bleibt gleich.
+Für Sprache, Schalter, Playlist-Reihenfolge, Recommend-Zeitraum und
+Hitparade-/Digest-Zeitwerte gibt es vorgegebene Auswahllisten. Unzulässige neue
+Werte werden auch serverseitig ohne Dateiänderung oder Backup abgelehnt.
+Gespeicherte abweichende Werte bleiben unverändert erhalten, bis ausdrücklich
+eine andere Option gewählt wird. Leer bleibt von „Variable entfernen“ getrennt.
+Pfade, Zugangsdaten und JSON bleiben frei editierbar.
 
 Schwester-Dienst des [`charts-dashboard`](../charts-dashboard): charts-config
 wurde aus dem Dashboard herausgelöst. Der Quellen-Finder und der
@@ -141,8 +209,14 @@ je Szene mit freigegebenen Künstlern eine eigene Playlist aus gefundenen
 Bibliothekstiteln. Die normale Zielszene von `mundart.m3u` bleibt bestehen.
 Unter **Fehlende Top-Hits automatisch laden** kannst du jede Szene einzeln
 einschalten und pro Künstler ein Deezer-Toplimit von 1–100 wählen (Vorgabe: 50).
-Das gilt für manuell hinzugefügte, aktive und verknüpfte Künstler. Nach dem
-Speichern laufen Suche, Import und Playlist-Aktualisierung im normalen
+Ohne globale Automatik gilt das für aktive, verknüpfte und manuell hinzugefügte Künstler.
+Alternativ lässt sich einmalig im `.env`-Editor
+`CHARTS_SCENE_AUTO_DOWNLOAD_ENABLED` aktivieren und `charts-sync` neu erstellen:
+Dann werden alle aktiven, verknüpften Künstler und Szenen berücksichtigt, ohne sie einzeln einzuschalten.
+Für Szenen ohne ausgewählte Regel gilt das Toplimit 50; ausgewählte Limits
+haben Vorrang. Die zusätzlichen Szenen-M3Us müssen aktiviert bleiben. Die
+globale Einstellung ist standardmässig aus und kann alle bereits zugeordneten
+Künstler betreffen. Nach dem Speichern laufen Suche, Import und Playlist-Aktualisierung im normalen
 Diensttakt. `charts-download` sucht über slskd wie bei normalen Charts; eine
 manuelle Anbieterliste ist nicht nötig. Die üblichen Qualitätsfilter, Sperren,
 Limits und `DRY_RUN` gelten weiterhin. Lade nur berechtigt verfügbare Musik;
@@ -173,6 +247,19 @@ Playlistfilter zeigt auch bestehende Szenen ohne aktuelle Zuordnung. Er gilt
 nicht für Genre-Playlists, die keine Künstlerzuordnungen haben. Ausgeblendete
 Zeilen und ungespeicherte Eingaben bleiben beim Speichern erhalten; die Filter
 ändern weder die Playlist noch deren Inhalt.
+Unter **Szenen-Playlists** kannst du persönliche Szenen und Genre-Playlists
+einzeln **deaktivieren** und später wieder aktivieren, etwa Weihnachten nur
+für die Saison. Regeln und Künstlerzuordnungen bleiben gespeichert. Beim
+nächsten Sync wird die verwaltete M3U entfernt und die gemeinsame Fehlliste
+ohne diese Playlist neu aufgebaut. Bis dahin können vorgemerkte Titel noch
+gesucht werden; bereits an slskd übergebene Downloads und Musikdateien bleiben
+unverändert. Nach dem Aktivieren wird die M3U beim nächsten erfolgreichen
+Sync neu erstellt. Für persönliche Szenen muss zusätzlich **Zusätzliche M3U
+pro Szene erstellen** global aktiviert sein; Genre-Playlists sind unabhängig.
+Fremde Dateien, Symlinks und abweichende Playlist-Titel werden geschützt.
+Nach einer Umbenennung zuerst den nächsten Sync abwarten, bevor die Playlist
+deaktiviert wird. Ob eine bereits in Navidrome importierte Playlist nach dem
+Entfernen der M3U verschwindet, muss vor Ort geprüft werden.
 Unter **Szenen-Playlists** entfernt **Endgültig löschen** die Szene aus den
 Künstler-Zuordnungen sowie ihre Download- oder Genre-Regel. Künstler und
 Deezer-IDs bleiben erhalten; Künstler ohne verbleibende Szene werden deaktiviert.
@@ -187,23 +274,35 @@ Speichere oder verwerfe vorher offene Eingaben. Der Löschdialog ist dunkel;
 
 ### Deezer-Genre-Playlists
 
-Das Formular hat einheitlich mindestens 44px hohe Eingabefelder und deutliche
-Abstände zwischen Feldgruppen. Genre und Titellimit stehen am Desktop
-nebeneinander, auf schmalen Bildschirmen untereinander.
+Vor Nutzung der neuen Mischquellen **charts-config und charts-sync gemeinsam
+aktualisieren**: Beide lesen das gemeinsame Regelformat. Im Tab **Künstler &
+Szenen**, Bereich **Genre-Playlists**:
 
-Namen eingeben, ein offizielles Deezer-Genre auswählen und das Titellimit
-pro Playlist festlegen (1–100, Vorschlag **50**). Die Auswahl stammt aus
-Deezers `/genre`-API, nicht aus Genre-Tags der Musikdateien. Bei einem
-Katalogfehler wird keine statische oder lokale Ersatzliste angeboten.
-Bereits gespeicherte Genres bleiben sichtbar; ihr Limit kann auch ohne einen
-neuen Katalogabruf geändert werden. Ein neues Genre muss durch Deezer bestätigt sein.
+1. Einen Playlist-Namen eingeben, z. B. `Weihnachten-Pop` oder `Latino`.
+2. Limit (1–100, Vorschlag **50**) setzen. Ein offizielles Deezer-Genre wählen
+   und **Genre hinzufügen** drücken, oder einen Weihnachtsvorschlag bzw. eine
+   öffentliche Deezer-Playlist-ID wählen und **Quelle hinzufügen** drücken.
+   Der Hinweis im Formular nennt die Voraussetzung für Energy Xmas; Details
+   stehen in der [Einrichtung](../charts-energy/README.md#energy-xmas-für-genre-playlists).
+3. Optional weitere Quellen hinzufügen und deren Limits einzeln anpassen.
+   Anschliessend **Genre-Playlist speichern**. Für eine separate Playlist das
+   Formular mit einem anderen Namen erneut ausfüllen.
 
-Beim nächsten Sync liefert `/chart/<genre-id>/tracks` die Titelliste bis zum
-gewählten Limit. Deezer kann weniger Titel liefern: Das Limit ist keine Garantie
-für die fertige Playlist-Grösse. Vorhandene Library-Titel werden zugeordnet,
-auch wenn deren lokale Genre-Tags anders lauten oder fehlen. Nur Titel aus
-dieser Deezer-Liste kommen in die Playlist, nicht sämtliche lokalen Songs des Genres.
-Dateipfade werden dedupliziert. Musik-Tags werden nicht verändert.
+Genres stammen aus Deezers `/genre`-API, nicht aus den Musik-Tags. Bei einem
+Katalogfehler werden keine Ersatzgenres angeboten; gespeicherte Quellen bleiben
+sichtbar und ihre Limits änderbar. Neue Quellen müssen bestätigt werden.
+Normale Genres wie Pop oder Rock enthalten auch nicht-weihnachtliche Titel.
+Weihnachtsvorschläge sind öffentliche Deezer-Playlists; Rock und Classical sind
+Nutzerlisten und können sich ändern. Keine Quelle wird automatisch aktiviert.
+
+Der nächste Sync führt die Titel der ausgewählten Quellen zusammen und
+dedupliziert sie. Ein Limit ist ein Maximum, keine Garantie für die fertige
+Playlist-Grösse: Eine Quelle kann weniger Titel liefern. Nur Quelltitel werden
+gegen die Library abgeglichen, unabhängig von lokalen Genre-Tags; Dateipfade
+werden dedupliziert und Musik-Tags nicht verändert. Ist eine Quelle leer,
+defekt, veraltet oder nicht erreichbar, bleibt die vorhandene Playlist erhalten;
+für diese Regel entstehen in diesem Lauf keine neuen Downloadaufträge und ein
+Fehler wird gemeldet. Eine noch nicht vorhandene Playlist wird dann nicht erstellt.
 
 Fehlende Titel werden automatisch in die vorhandene
 `.charts-scene-missing.txt`-Pipeline aufgenommen, mit dem gewählten Playlistnamen
@@ -216,7 +315,7 @@ und erzeugt keine neuen Downloadaufträge für diese Playlist; der Fehler wird g
 
 Regeln werden separat von Künstleränderungen gespeichert und wirken beim
 nächsten Sync, ohne zusätzlichen automatischen Trigger. Bearbeiten ändert
-Genre und Limit; Umbenennen und endgültiges Löschen funktionieren in der
+Quellen und Limits; Umbenennen und endgültiges Löschen funktionieren in der
 Playlistübersicht, auch bevor die erste M3U erzeugt wurde.
 Dateien heissen `charts-<name>.m3u`, ohne Hash, und teilen den
 kollisionsgeschützten Namensraum der Szenen. Genre-Regeln sind unabhängig
@@ -238,7 +337,7 @@ verbleibende Künstlerzuordnung können umbenannt werden.
 Uhrzeit der Aktualisierung. Der Button startet keinen Sync und erzeugt keine M3U.
 
 Inventar und Auswahl liegen getrennt von `.env` und `charts.json` im gemeinsam
-gemounteten Charts-Ordner:
+gemounteten Projektverzeichnis `state/`:
 
 - `.charts-artist-inventory.json` – von `charts-sync` aktualisierte
   Feed-Kandidaten, Quellen und Zeitstempel.
@@ -398,8 +497,8 @@ Manifest-Einträge sind persistent – ohne diesen Schritt käme der Song zurüc
 Wiederherstellen legt Bibliotheksdatei, Quelldateien und alle Manifest-Einträge
 zurück (nichts wird überschrieben). Mit der **alten** Version gelöschte Songs
 haben keine Quellen-Sidecar und brauchen ggf. eine manuelle Bereinigung
-(Manifest-Eintrag + Datei im Charts-Ordner entfernen). Dafür muss `/charts` im
-Container schreibbar gemountet sein (`compose.yml`).
+(Manifest-Eintrag + Datei im Charts-Ordner entfernen). Dafür müssen `/charts`
+(State) und `/downloads` im Container schreibbar gemountet sein (`compose.yml`).
 Liegt der Song in seinem eigenen Stack-Single-Ordner `<Artist>/<Titel>/` und ist
 dieser danach leer, wird der leere Ordner aufgeräumt; ein Ordner mit weiteren
 Dateien bleibt unangetastet. Danach kehrt der Editor in den leeren
@@ -511,10 +610,10 @@ lesen noch ausserhalb der Library schreiben.
 - **Deezer / Last.fm / Apple Music:** direkte Abfrage der öffentlichen HTTP-APIs (WAN). Ohne
   `LASTFM_API_KEY` ist nur der Last.fm-Teil ausgegraut – der Rest läuft.
 - **Energy-Live-Status:** aus der Status-JSON, die `charts-energy` nach
-  `Charts/.charts-status/` schreibt – von charts-config **read-only** gemountet.
+  `state/.charts-status/` schreibt.
 - **Kein Docker-Zugriff, kein Neustart-Knopf:** anders als das Dashboard braucht
   charts-config die Docker-SDK **nicht**. Das Künstler-Panel schreibt nur die
-  lokale Auswahldatei im Charts-Ordner; `.env` und `charts.json` werden nicht
+  lokale Auswahldatei im State-Ordner; `.env` und `charts.json` werden nicht
   geändert. Kein Socket-Mount, kein Proxy, kein Container-Start/-Stop.
 
 ## Login
@@ -566,11 +665,22 @@ Unveränderte Werte behalten ihre ursprüngliche Compose-Schreibweise (auch
 `$VAR`-/`${VAR}`-Ausdrücke); neu eingegebene oder geänderte Werte werden
 hingegen als wörtliche Werte gespeichert.
 „Eigene Variablen“ sind aktive Schlüssel, die der eingebundenen Vorlage
-fehlen. Sie sind nicht automatisch falsch und werden nicht gelöscht.
+fehlen. Werte regulärer Variablennamen können einzeln angezeigt und bearbeitet
+werden; sie sind zunächst verborgen und werden nicht automatisch gelöscht.
+Bei Änderungen an eigenen Variablen schlägt der Editor vorsichtshalber die
+Neuerstellung aller Stack-Dienste vor, da deren Abhängigkeiten unbekannt sind.
 
-Zugangsdaten wie Passwörter, API-Schlüssel und Tokens werden nicht an den Browser
-zurückgegeben. Leere Passwortfelder lassen bestehende Werte unverändert; sie können
-gezielt ersetzt oder geleert werden. Vor einer tatsächlichen Dateiänderung
+Zugangsdaten wie Passwörter, API-Schlüssel und Tokens sind zunächst verborgen.
+Das Auge lädt den jeweiligen Wert erst auf Klick; es zeigt geschlossen/offen
+den aktuellen Zustand und sitzt im Eingabefeld. Punkte stehen für einen
+verborgenen Wert, ohne dessen Länge anzuzeigen. Änderungen bleiben auch beim Verbergen erhalten.
+Ein unverändertes Feld wird nicht neu geschrieben; das Leeren eines angezeigten
+Werts oder das separate Kästchen leert ihn ausdrücklich. Nicht angezeigte leere
+Passwortfelder lassen bestehende Werte unverändert. **Jeder angemeldete
+Config-Benutzer kann Werte anzeigen**, es gibt keine getrennte Admin-Rolle.
+Zugang einschränken und HTTPS verwenden; nach dem Anzeigen liegt der Wert im
+Browser. Individuelle Fremdvariablen mit unzulässigen Namen bleiben nur als
+Namen sichtbar und unverändert. Vor einer tatsächlichen Dateiänderung
 entsteht eine private Sicherung in `.env-backups/`. `charts-config` bleibt
 unprivilegiert; für diese Funktion sind `.env` und das separate
 Sicherungsverzeichnis read-write gemountet, `.env.example` ist read-only. Der
@@ -582,6 +692,8 @@ Speicherbestätigung und nochmals am Ende des Tabs steht ein
 kopierbaren `docker compose up -d --no-deps --force-recreate ...`-Befehl für
 die betroffenen Dienste an; im Projektordner ausführen. Dafür ist kein
 Image-Rebuild nötig.
+Änderungen an `MIN_BITRATE` betreffen auch den Quarantänevergleich von
+`charts-import`.
 
 ## Zugriff
 
@@ -595,8 +707,8 @@ kein WebSocket nötig) und **HTTPS** verwenden – das Login nutzt ein Session-C
 - **Kein** Docker-Zugriff: der Quellen-Finder spricht mit Deezer/Last.fm/Apple Music (WAN) und
   liest die charts-energy-Status-JSON. Kein Socket-Mount, kein Proxy, kein
   Container-Start/-Stop.
-- Mountet den Charts-Ordner read-write für lokale Künstler-Auswahl und
-  Tag-Editor-Metadaten. `charts.json` bleibt unberührt.
+- Mountet `state/` und den Download-Ordner read-write für Künstler-Auswahl,
+  Manifest und Tag-Editor-Quelldateien. `charts.json` bleibt unberührt.
 - Für den authentifizierten `.env`-Tab ist nur die fest konfigurierte
   `.env`-Datei read-write gemountet; `.env.example` ist read-only und
   `.env-backups/` ist ein separates Mount-Ziel. Das Projektverzeichnis und der
@@ -621,8 +733,8 @@ erstellen:
 docker compose up -d --build charts-sync charts-config
 ```
 
-Inventar und Auswahl werden im gemeinsam gemounteten Charts-Ordner angelegt;
-eine Datenmigration ist nicht nötig. Der Filter bleibt deaktiviert, bis er im
+Inventar und Auswahl liegen im gemeinsamen `state/`. Bestehende Installationen
+müssen zuerst gemäss Haupt-README migriert werden. Der Filter bleibt deaktiviert, bis er im
 Künstler-Panel ausdrücklich eingeschaltet wird.
 
 ### Manueller Tag-Editor – Mount und Rebuild
@@ -661,5 +773,35 @@ charts-config folgt dem stackweiten `CHARTS_LANG` (leer = Englisch; `de`/`fr`
 verfügbar). Ein Schalter für den ganzen Stack, kein eigener UI-Umschalter –
 Sprache ändern = `.env` anpassen + Container neu starten (kein Rebuild, die
 Sprachdateien kommen read-only aus dem `/lang`-Mount).
+
+Auch der `.env`-Editor übersetzt sämtliche Vorlagengruppen, Feldbeschreibungen
+und Dokumentationslabels. Technische Variablennamen, Beispielwerte, gespeicherte
+Werte und Geheimnisse werden **nicht** übersetzt. Die englische `.env.example`
+bleibt die kanonische Vorlage; beim Speichern bleiben deren Kommentare Englisch.
+Die UI-Texte liegen unter `config.env.*` in den gemeinsamen `lang/*.json`.
+Bei neuen Vorlagenfeldern oder Überschriften diese Schlüssel in **allen drei**
+Sprachen ergänzen. Die Vollständigkeitstests prüfen das gesamte Vorlagenschema,
+einschliesslich optionaler Felder und mehrfach genutzter Einstellungen.
+
+Fallback: fehlende Übersetzung → Englisch; noch unbekanntes Vorlagenfeld oder
+unbekannte Gruppe → vollständiger Originalkommentar bzw. Originalüberschrift
+(einschliesslich Inline-Hinweisen, ohne Satz- oder Längenkürzung), nie ein roher
+Übersetzungsschlüssel. Dashboard-Zustände, Zahlen/Zeiten und zugängliche
+Bedienelementbeschriftungen folgen ebenfalls `CHARTS_LANG`; unbekannte
+technische Zustände und externe Künstler-/Songnamen bleiben unverändert.
+
+Die Pushover-Auswahl `PUSHOVER_DEVICE_<SERVICE>` wird dem jeweiligen Dienst
+zugeordnet, einschliesslich `SONGREQUEST`. Leer bedeutet **kein Versand**;
+es gibt keinen Rückgriff auf eine globale Geräteliste. Token und Benutzerschlüssel
+bleiben gemeinsame, im Editor verdeckte Zugangsdaten.
+
+Gezielte Offline-Prüfung in der privaten Entwicklungsarbeitskopie (aus
+`charts-config/`, nur synthetische Testdateien; Tests sind nicht im öffentlichen
+Release enthalten):
+
+```bash
+../.venv/bin/python -m pytest -q tests/test_env_editor.py tests/test_i18n.py \
+  --basetemp=.pytest-tmp-ui
+```
 
 > 🇬🇧 English version: [README.en.md](README.en.md)

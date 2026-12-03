@@ -2,6 +2,16 @@
 
 # charts-download
 
+Gültige globale Song-Zuordnungen aus [charts-config](../charts-config)
+unterdrücken neue automatische Suchen auch bei älteren Fehllisten; laufende
+Transfers werden nicht abgebrochen. Der Dienst liest die Musikbibliothek dafür
+über einen zusätzlichen schreibgeschützten Compose-Mount. Fehlt das Ziel,
+gelten wieder die normalen Suchregeln.
+
+Suchergebnisse werden erst nach bestätigtem, gespeichertem slskd-Abschluss
+gelesen; abgelaufene Suchen werden gezielt gestoppt, nicht voreilig gelöscht.
+Details und Fehlerverhalten: [Suchabschluss](../slskd/README.md#suchabschluss-und-fehlerdiagnose).
+
 Fehlende Szenen-Tophits aus `.charts-scene-missing.txt` werden automatisch
 zusammen mit den normalen Missing-Listen gesucht und heruntergeladen.
 Kein zusätzlicher `MISSING_FILES`-Eintrag und keine Anbieterliste nötig.
@@ -13,11 +23,11 @@ Ihre fehlenden Chart-Titel tragen ebenfalls den gewählten Playlistnamen im
 Deezer-Audioanbindung und kein eigener Downloadmodus sind nötig.
 
 Der Sync schreibt vor jedem Szenen-Auftrag einen `#SCENES:`-Kommentar mit den
-zugehörigen Szenennamen. Pushover und Manifest zeigen damit z. B.
-**Playlist: Mundart-Pop** statt des technischen Dateinamens. Bei mehreren Szenen
+zugehörigen Szenennamen. Das Manifest behält z. B. **Playlist: Mundart-Pop**;
+Pushover zeigt lesbar **Mundart-Pop** statt technischer Prefixe. Bei mehreren Szenen
 werden alle Namen genannt; ein Song wird trotzdem nur einmal geladen.
 Die gemeinsame Szenen-Fairnessgrenze bleibt unverändert.
-Ältere Warteschlangen ohne Zuordnung erscheinen als **Playlist: Szenen-Tophits**,
+Ältere Warteschlangen ohne Zuordnung erscheinen im Bericht als **Szenen-Tophits**,
 bis der nächste Sync die Namen liefert. Bereits gestartete Transfers und alte
 Manifest-Einträge werden nicht nachträglich umgeschrieben.
 
@@ -37,8 +47,8 @@ nicht charts-import.
 
 `charts-download` ist Teil einer Kette aus drei Diensten, die zusammen den
 Chart-Workflow vollständig automatisieren. Jeder läuft als eigener Container
-mit eigenem Intervall und eigener `.env`. Die Kopplung erfolgt ausschließlich
-über gemeinsame Ordner (`/volume2/music/Charts`, `/volume2/music/Music`).
+mit eigenem Intervall; Compose nutzt eine gemeinsame `.env`. Die Kopplung
+erfolgt über den Projekt-State und die Musik- und Download-Ordner.
 Ergänzt wird die Familie durch [`charts-songrequest`](../charts-songrequest),
 eine optionale Web-UI zum **manuellen** Anfordern einzelner Songs (sucht/lädt
 via slskd wie dieser Dienst, Import über das Manifest).
@@ -108,7 +118,8 @@ von ~1 Minute zu einem Lauf veranlasst (Resync-Trigger).
 
 | Pfad | Zweck |
 |------|-------|
-| `/volume2/music/Charts/` | slskd-Downloads + missing.txt + State-Dateien |
+| `/volume2/music/Charts/` | slskd-Downloads |
+| `charts-stack/state/` | Fehllisten und gemeinsame Betriebsdaten |
 | `/volume2/music/Music/` | Navidrome-Library (Ziel des Imports) |
 | `/volume2/music/SeedShare/` | Dauerhafter Seed-Ordner (Leecher-Schutz) |
 | `/path/to/charts-stack/` | Stack-Projektordner (eine `compose.yml` + eine zentrale `.env` für alle Dienste) |
@@ -138,7 +149,7 @@ von ~1 Minute zu einem Lauf veranlasst (Resync-Trigger).
 
 | Eigenschaft            | Wert |
 |------------------------|------|
-| Quelle                 | `missing.txt` von charts-sync (`/volume2/music/Charts/missing.txt`) |
+| Quelle                 | `missing.txt` von charts-sync (`charts-stack/state/missing.txt`) |
 | Ziel                   | slskd-Downloads (`/volume2/music/Charts/`), via slskd-API angestoßen |
 | slskd-Anbindung        | [`slskd-api`](https://pypi.org/project/slskd-api/) (REST-API, API-Key) |
 | Basis-Image            | `python:3.12-slim` |
@@ -162,7 +173,7 @@ Deezer-Charts
      │
      ▼
 charts-sync ─────► missing.txt          (welche Chart-Songs fehlen)
-     │             /volume2/music/Charts/missing.txt
+     │             charts-stack/state/missing.txt
      ▼
 charts-download ─► liest missing.txt, sucht via slskd-API,
      │             wählt bestes MP3 ≥ 256 und stößt Download an
@@ -201,7 +212,8 @@ Ein Lauf (`run_once`):
    Innerhalb der gemeinsamen Energy-Library-Fehlliste kommen nie oder zuletzt
    am längsten nicht gesuchte Titel zuerst. Die Suchreihenfolge steht im
    bestehenden Download-State und überlebt Neustarts; Testläufe und slskd-
-   API-Fehler setzen sie nicht weiter. `ENERGY_LIBRARY_MISSING_FILE`
+   API-Fehler setzen sie nicht weiter. Eine mit HTTP 400 abgelehnte
+   Suchanfrage zählt im Live-Modus als Versuch. `ENERGY_LIBRARY_MISSING_FILE`
    identifiziert die Liste. Andere Quellen behalten ihre bisherige Reihenfolge.
 3. **verbinden** – slskd-Client über API-Key aufbauen und Verbindung testen.
 4. **pro Song** (bis `MAX_PER_RUN` erreicht):
@@ -222,6 +234,13 @@ Ein Lauf (`run_once`):
      Künstler nicht im Ordner, fällt sonst alles weg), wird als **Fallback nur
      nach dem Titel** gesucht. Beim Titel-Fallback **muss** der Künstler im
      Dateipfad vorkommen (Schutz vor Coverversionen),
+   - lehnt slskd eine einzelne Suchanfrage mit **HTTP 400** ab, protokolliert
+     charts-download den Fehler, setzt im Live-Modus für diesen Song den
+     Such-Cooldown und bearbeitet die übrigen Titel weiter. Der Song wird
+     danach erneut versucht; die Ablehnung ist kein Beweis, dass er nicht
+     verfügbar ist. Andere API- und Verbindungsfehler brechen den Lauf weiter ab.
+     Der Cooldown für eine abgelehnte Anfrage bleibt auch bei der Rücknahme
+     der Cooldowns für lauter leere Suchergebnisse bestehen.
    - auf Abschluss der Suche warten,
    - aus allen Ergebnissen das beste **MP3 ≥ `MIN_BITRATE`** wählen, dabei
      Singles/Alben vor Compilations (siehe
@@ -395,6 +414,15 @@ am Ende `Lauf fertig (DRY_RUN): X Songs wuerden geladen.`
 
 ## Aufbau der Pushover-Meldung
 
+Download, Import und Tagesbericht verwenden dieselben lesbaren Herkunftslabels.
+Ein Song aus mehreren Listen steht einmal unter deren kombinierter Herkunft,
+etwa **FLASHBACK FM + Weihnachten-Pop**; die Playlists werden nicht vereinigt.
+Energy übermittelt pro Song `#ENERGY_CHANNELS:` als JSON-Kommentar. Die primäre
+Queue bleibt für Limits und Suchrotation unverändert; zusätzliche `Energy:`
+Labels werden im Manifest erhalten und als **Energy · Oldschool + Energy · 2000s**
+angezeigt. Alte Einträge ohne Kanalherkunft bleiben **Energy**, ohne Vermutungen.
+Eine Anforderung bestätigt noch keine Aufnahme in eine fertige Sync-Playlist.
+
 Quellenüberschriften erhalten ein passendes Symbol, z. B. ⚡ für die
 Energy-Bibliothek und 🎸 für Szenen-Playlists.
 
@@ -427,7 +455,7 @@ Die Aufschlüsselung ist die Übersicht und bleibt zuoberst. Layout der Übersic
 | `MAX_PER_SOURCE`    | `10` | Max. Songs pro Quelle (Playlist/missing-Datei) pro Lauf. Fairness-Grenze, damit eine lange, schwer findbare Quelle (z. B. Mundart) nicht alle Slots belegt und die findbaren Chart-Songs aushungert. Quellen kommen abwechselnd dran (Round-Robin). `0` = aus (eine kombinierte `MAX_PER_RUN`-Liste). |
 | `DRY_RUN`           | `1` | `1` = nur testen (nichts laden), `0` = wirklich laden. |
 | `SEARCH_TIMEOUT_MS` | `15000` | Timeout einer slskd-Suche. |
-| `SEARCH_WAIT_SECONDS`| `25` | Max. Wartezeit auf Suchabschluss. |
+| `SEARCH_WAIT_SECONDS`| `25` | Wartezeit auf gespeicherten Suchabschluss; danach gezielter Suchstopp und bis zu 5 s zusätzliche Abschlussprüfung. Kein bestätigter Abschluss = Fehler, kein Löschen. API-Aufrufzeiten kommen hinzu. |
 | `INTERVAL_MINUTES`  | `60` | Minuten zwischen zwei Läufen. |
 | `RUN_ON_START`      | `1` | Beim Start sofort einen Lauf machen. |
 | `STATE_FILE`        | `/charts/.charts-download-state.json` | Merkt angefragte Songs. |
@@ -435,7 +463,7 @@ Die Aufschlüsselung ist die Übersicht und bleibt zuoberst. Layout der Übersic
 | `PUID` / `PGID`     | `1027` / `100` | User/Gruppe (youruser:users). |
 | `TZ`                | `Europe/Zurich` | Zeitzone. |
 | `PUSHOVER_*`        | *(leer)* | Optionale Pushover-Zugangsdaten. |
-| `PUSHOVER_DEVICE`   | *(leer)* | Optional: Ziel-Gerät. Mehrere Geräte kommagetrennt möglich (z.B. `iPhone-Max,Tablet-Anna`) — es wird pro Gerät eine eigene Nachricht gesendet. Alle Geräte gehören zum selben Pushover-Account. Leeres Feld = Zustellung an alle Geräte des Accounts. Ungültige/deaktivierte Gerätenamen werden vor dem Senden automatisch entfernt — sonst stellt Pushover einen unbekannten Namen ersatzweise an **alle** Geräte zu (Doppel-Push). |
+| `PUSHOVER_DEVICE_DOWNLOAD` | *(leer)* | Zielgeräte in der zentralen `.env`, kommagetrennt. Leer = keine Nachricht; kein globaler Rückfall. Fehlgeschlagene Gerätevalidierung verhindert den Versand. |
 | `PUSHOVER_SOUND` | `falling` | Benachrichtigungston für diesen Dienst. Gültige Pushover-Töne: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= still), `vibrate`. Leer = Account-Default. Über `PUSHOVER_SOUND_DOWNLOAD` in der `compose.yml` überschreibbar. |
 | `PUSHOVER_DEVICES_TTL` | `3600` | Optional: Cache-Dauer (Sekunden) für die zum Filtern geladene Geräteliste des Accounts. |
 
@@ -574,7 +602,7 @@ sudo docker compose restart
 **State zurücksetzen** (alle Songs wieder als „nicht angefragt" behandeln):
 
 ```bash
-rm /volume2/music/Charts/.charts-download-state.json
+rm /path/to/charts-stack/state/.charts-download-state.json
 ```
 
 **Stoppen / entfernen:** `sudo docker compose down`.
@@ -582,6 +610,18 @@ rm /volume2/music/Charts/.charts-download-state.json
 ---
 
 ## Troubleshooting
+
+### Bekanntes slskd-Problem bei der Suchfinalisierung
+
+In slskd 0.26.0 wurde `SynchronizationLockException` mit
+`The lock is being disposed while still being used` beobachtet. Eine betroffene
+Suche kann anschließend trotzdem Ergebnisse liefern; die Meldung allein beweist
+weder eine dauerhaft ausgefallene Suche noch beschädigte Musikdateien.
+Der Stack schützt seine eigene Suchfinalisierung, beseitigt damit aber nicht
+den beobachteten Fehler innerhalb von slskd/Soulseek. Ein verifizierter
+Upstream-Fix liegt nicht vor; auch ein Wechsel auf 0.26.2 ist kein belegter Fix.
+Fehler sichtbar lassen und die tatsächlichen Such-/Downloadabschlüsse prüfen,
+statt Logs zu unterdrücken oder die Version blind als Lösung zu ändern.
 
 **`slskd nicht erreichbar` / Verbindungsfehler.**
 `SLSKD_HOST` und `SLSKD_API_KEY` prüfen. Der Key muss in der slskd.yml unter

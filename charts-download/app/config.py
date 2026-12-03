@@ -158,6 +158,8 @@ RUN_ON_START = _get_bool("RUN_ON_START", True)
 # --- State ---
 # File that records already-requested songs (no duplicate downloads).
 STATE_FILE = os.environ.get("STATE_FILE", "/charts/.charts-download-state.json")
+CHARTS_DIR = os.environ.get("CHARTS_DIR", "/charts")
+MUSIC_DIR = os.environ.get("MUSIC_DIR", "/music/Music")
 
 # --- Manifest ---
 # File that stores the clean chart metadata (artist/title) per download.

@@ -26,7 +26,7 @@ from datetime import date, datetime
 
 from . import (chart_cache, config, hitparade, library, notify, notify_budget,
                playlist,
-               presence, status)
+               presence, song_mappings, status)
 from .i18n import t
 
 logging.basicConfig(
@@ -41,6 +41,10 @@ def _match_all(lib, songs):
     matched = []
     missing = []
     for pos, artist, title in songs:
+        mapped = song_mappings.find_current(config.CHARTS_DIR, config.MUSIC_DIR, artist, title)
+        if mapped:
+            matched.append((pos, artist, title, mapped))
+            continue
         track, _score = lib.find_match(artist, title, config.MATCH_THRESHOLD)
         if track:
             matched.append((pos, artist, title, track.path))

@@ -20,31 +20,9 @@ from html import escape
 
 from . import config, notify_budget
 from .i18n import t
+from .source_labels import SOURCE_LABELS as _SOURCE_LABELS, label_for
 
 logger = logging.getLogger(__name__)
-
-# Emoji + label key per source (source from the manifest/import log). The emoji
-# appears before the group heading in the Pushover message; the label is only
-# translated at runtime (t(label_key)) so CHARTS_LANG takes effect.
-_SOURCE_LABELS = {
-    "charts": ("🔥", "digest.source.charts"),
-    "mundart": ("🇨🇭", "digest.source.mundart"),
-    "flashback": ("📻", "digest.source.flashback"),
-    "manuell": ("🙋", "digest.source.manuell"),
-    "upload": ("📤", "digest.source.upload"),
-    "youtube": ("📺", "digest.source.youtube"),
-    "upgrade": ("⬆️", "digest.source.upgrade"),
-    "hitparade": ("🏆", "digest.source.hitparade"),
-    "recommend": ("🎧", "digest.source.recommend"),
-    # charts-energy library-mode downloads: charts-download derives the source
-    # from the missing-file name "missing-energy-library.txt" -> "energy-library"
-    # (see charts-download/app/missing.py source_label). Label it as Energy here
-    # so the daily digest shows a clean "⚡ Energy" group instead of the raw slug.
-    "energy-library": ("⚡", "digest.source.energy"),
-    ".charts-scene-missing": ("🎸", "digest.source.scene_tracks"),
-    "": ("🎵", "digest.source.unknown"),
-}
-
 
 def _parse_ts(s: str) -> float | None:
     """ISO-8601 (with TZ offset) -> Unix time. None on parse error."""
@@ -192,15 +170,6 @@ def build_message(groups: dict, total: int) -> "tuple[str, str, int]":
 
     per_source.sort(key=lambda x: (-len(x[1]), *_rank(x[0])))
 
-    def _label_for(src: str) -> "tuple[str, str]":
-        label_entry = _SOURCE_LABELS.get(src)
-        if label_entry is not None:
-            return label_entry[0], t(label_entry[1])
-        if src.startswith(("Playlist: ", "Mundart: ")):
-            return "🎸", escape(src.replace("Playlist: ", "").replace("Mundart: ", ""))
-        # Unknown source: raw value as label, otherwise translated fallback.
-        return "🎵", escape(src) if src else t("digest.source.unknown")
-
     # Title with song count; subtle variation in the emoji depending on yield.
     if unique_total >= 20:
         head_emoji = "🚀"
@@ -216,7 +185,7 @@ def build_message(groups: dict, total: int) -> "tuple[str, str, int]":
     # separator line: the blank line before each group header is enough.
     parts, compact = [], []
     for src, pairs in per_source:
-        emoji, label = _label_for(src)
+        emoji, label = label_for(src)
         parts.append(t("digest.notify.overview_item", emoji=emoji, label=label,
                        count=len(pairs)))
         compact.append(f"{emoji} {len(pairs)}")
@@ -232,7 +201,7 @@ def build_message(groups: dict, total: int) -> "tuple[str, str, int]":
     # per-source cap (MAX_PER_SOURCE) keeps its own "... and N more" note.
     blocks = []
     for src, pairs in per_source:
-        emoji, label = _label_for(src)
+        emoji, label = label_for(src)
         shown = pairs[:config.MAX_PER_SOURCE]
         rest = len(pairs) - len(shown)
         # Artist stays full, only the title is shortened at the end if needed

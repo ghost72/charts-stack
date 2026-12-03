@@ -1,5 +1,9 @@
 # charts-energy
 
+Globale Song-Zuordnungen aus [charts-config](../charts-config) gelten im OWN-
+und LIBRARY-Abgleich; FEED-Titel werden von charts-sync abgeglichen. Ungültige
+Ziele fallen auf normales Matching zurück.
+
 Pollt die Schweizer **NRJ / energy.ch**-Webradio-Kanäle auf ihren aktuell
 gespielten Song (über die Icecast-**ICY**-In-Stream-Metadaten auf den
 Infomaniak-Stream-Hosts), sammelt die beobachteten Spins, matcht sie gegen deine
@@ -14,7 +18,97 @@ Kanalliste), damit ein frischer Clone nicht ungefragt Icecast anzapft.
 
 ---
 
+## Energy Xmas für Genre-Playlists
+
+Optional kann `charts-sync` beobachtete Titel von Energy Xmas als Quelle einer
+Genre-Playlist nutzen. Voraussetzung sind aktualisierte Versionen von
+`charts-config` und `charts-sync`, ein aktivierter Energy-Dienst und ein
+beschreibbares, von beiden Diensten gemeinsam genutztes `CHARTS_DIR`.
+
+1. `ENERGY_ENABLED=1` setzen. In der **bestehenden** Kanal-JSON-Liste diesen
+   Eintrag ergänzen; vorhandene Kanäle behalten und JSON-Kommas beachten:
+
+   ```json
+   {"slug":"energyxmas","mode":"feed","theme":"genre-xmas","enabled":true}
+   ```
+
+   Ist `ENERGY_CHANNELS_FILE` gesetzt, hat diese Datei Vorrang. Beim
+   mitgelieferten Compose-Mount entspricht `/config/energy-channels.json` der
+   Host-Datei `charts-energy/energy-channels.json`. Andernfalls den Eintrag
+   zur bestehenden `ENERGY_CHANNELS`-JSON-Liste in der zentralen `.env`
+   hinzufügen. Keine Beispiele über vorhandene Dateien kopieren.
+2. Im Projektverzeichnis, bei Verwendung der gemounteten Kanaldatei, das JSON
+   prüfen und nur bei erfolgreicher Prüfung den Energy-Container neu erstellen:
+
+   ```bash
+   docker compose run --rm --no-deps --entrypoint python charts-energy -m json.tool /config/energy-channels.json > /dev/null && echo "JSON gültig"
+   ```
+
+   ```bash
+   docker compose up -d --force-recreate --no-deps charts-energy
+   ```
+
+   Für eine `ENERGY_CHANNELS`-Änderung ebenfalls den Container neu erstellen.
+   Die anderen Kanäle und persistenten Daten bleiben erhalten.
+3. In charts-config unter **Genre-Playlists** eine Playlist anlegen oder
+   bearbeiten, `Energy Xmas` als Quelle hinzufügen und speichern. Die
+   Feed-Konfiguration allein fügt keiner Playlist eine Quelle hinzu.
+
+Zur Kontrolle im Projektverzeichnis:
+
+```bash
+docker compose logs --since 30m --tail 200 charts-energy
+docker compose logs --since 30m --tail 200 charts-sync
+```
+
+Energy sammelt nur tatsächlich beobachtete Radiosongs, keinen vollständigen
+Katalog und keine getrennten Xmas-Pop-/Rock-/Klassik-Kanäle. Die
+Übergabedatei `state/.charts-energy-feed-genre-xmas.json` erscheint erst,
+wenn ein erfolgreicher Poll Tracks für das Thema speichert. Nichtleere Feeds
+werden bei jedem Poll aktualisiert, unabhängig vom Library-/Jahresabgleich.
+Ein reiner Feed-Abgleich scannt die Library gar nicht. Polling und ICY-Abrufe
+können trotzdem dauern. Config speichert nur die Quellenregel
+und erzeugt keinen Radio-Feed und keine leere Ersatzdatei. Bei null beobachteten
+Titeln bleibt ein bestehender Feed unverändert; ohne bisherigen Feed wird
+keiner erfunden. Ein Start mit der erwarteten Kanalzahl
+belegt noch keinen erfolgreichen Xmas-Abruf. Fehlt der Feed, ist er leer,
+ungültig oder älter als `ENERGY_FEED_MAX_AGE_HOURS` (Standard 48 Stunden),
+meldet Sync einen Fehler: Eine bestehende Mischplaylist bleibt erhalten,
+eine neue wird noch nicht erstellt, und diese Regel erzeugt in diesem Lauf
+keine neuen Downloadaufträge. Andere erfolgreiche Regeln laufen weiter.
+Bei leerem Feed oder Streamproblemen die Energy-Logs und später den nächsten
+Sync prüfen. Nach erfolgreichem Download und Import können fehlende Songs bei
+einem späteren Sync in der M3U erscheinen.
+Die **erstmalige** nichtleere Veröffentlichung eines Themen-Feeds fordert Sync
+über das gemeinsame `RESYNC_SIGNAL` an (Standard `.resync-requested` im
+`CHARTS_DIR`). Energy und Sync müssen dieselbe Signaldatei sehen. Routine-Polls
+fordern keine vollständigen Sync-Scans an. Neue Signale während eines laufenden
+Syncs bleiben für den Folgelauf erhalten; der laufende Scan wird nicht abgebrochen.
+Ein Fehler im anschliessenden Library-Abgleich bleibt als Energy-Fehler sichtbar,
+auch wenn der Feed bereits erfolgreich geschrieben wurde.
+
+### Polling und Abgleich laufen getrennt
+
+Der Polling-Thread besitzt State und Feed-Dateien. Ein einzelner zusätzlicher
+Worker verarbeitet Library-Abgleich, eigene Playlists und Liveness-Prüfungen
+nacheinander. Während er arbeitet, wird kein weiterer Auftrag eingereiht.
+Polling läuft weiter; seine ICY-Netzwerkaufrufe können es weiterhin verzögern,
+ein langer Library-Scan oder MusicBrainz-Abruf dagegen nicht mehr.
+
+Der Worker liest einen State-Snapshot und schreibt keine Feeds zurück. Neu
+beobachtete Library-/OWN-Titel werden erst im nächsten Abgleich berücksichtigt;
+Feed-Titel sind schon nach dem Poll verfügbar. Health-/Status-Schreiber laufen
+nicht gleichzeitig. Die Push-Zahlen beschreiben den Abgleich-Snapshot und
+können deshalb älter als der aktuelle Feed sein. Liveness kann bis zum Ende
+eines laufenden Abgleichs warten. Schreibfehler beim Poll werden explizit
+geloggt und weitergereicht, nicht als erfolgreich gespeicherte Spins gezählt.
+
 ## Drei Integrations-Modi pro Kanal
+
+Für eine Genre-Playlist kann Energy Xmas optional im FEED-Modus mit dem Thema
+`genre-xmas` bereitgestellt werden. Den Kanal zur bestehenden Kanalliste
+hinzufügen, nichts ersetzen; die Auswahl der Quelle erfolgt separat in
+charts-config. Es werden nur tatsächlich beobachtete Radiosongs übernommen.
 
 - **OWN (eigene Playlist)** – z. B. Pop/Hits/Love: charts-energy schreibt eine
   eigene `energy-<slug>.m3u` + `missing-energy-<slug>.txt`, genau wie hitparade.
@@ -24,6 +118,10 @@ Kanalliste), damit ein frischer Clone nicht ungefragt Icecast anzapft.
   charts-sync-Playlist. Zwei Schreiber zielen nie auf dieselbe `.m3u` (und auch
   nie auf dieselbe Fehlliste). Um in eine bestehende/gemeinsame Playlist zu
   schreiben, immer `feed` nutzen, nie `own`.
+  Für bereits vorhandene OWN-M3Us kann in charts-config unter **Künstler &
+  Szenen → Künstler-Durchmischung** pro Datei eine stabile Künstler-Verteilung
+  aktiviert werden. Sie ist standardmässig aus und wirkt beim nächsten
+  erfolgreichen Energy-Abgleich; Feed- und Library-Modus bleiben unverändert.
 - **FEED (in bestehendes Thema)** – z. B. Mundart: charts-energy schreibt
   **keine** eigene Playlist, sondern eine **Übergabe-Datei pro Thema**
   (`.charts-energy-feed-<theme>.json`). [`charts-sync`](../charts-sync) liest
@@ -79,8 +177,8 @@ prüft einen geratenen Slug (HTTP 200 + `icy-name`-Header ⇒ echter Kanal).
 CLI-Probe und täglicher Liveness-Check lesen dabei nur die HTTP-Header und
 schließen den Stream sofort, ohne Audiodaten einzulesen. Ein normaler,
 vollständig lesender GET würde bei einem kontinuierlichen Radiostream den
-einzelnen Scheduler-Thread und damit auch Polling und Feed-Aktualisierung
-blockieren; ein Lese-Timeout begrenzt nur Pausen zwischen Datenpaketen.
+jeweiligen Prüflauf dauerhaft blockieren; ein Lese-Timeout begrenzt nur Pausen
+zwischen Datenpaketen. Darum bleibt die Probe auf HTTP-Header begrenzt.
 
 > **Ehrliche Einschränkung (Liveness-Re-Check, G2):** Der tägliche
 > Liveness-Check (`ENERGY_LIVENESS_*`) prüft **nur die bereits bekannten** Slugs
@@ -94,18 +192,28 @@ blockieren; ein Lese-Timeout begrenzt nur Pausen zwischen Datenpaketen.
 
 ## Aufbau der Pushover-Meldung
 
-Die Übersicht trennt **Library**, **eigene Energy-Playlists** und **Energy-Feeds
-für charts-sync**. Jede Zahl erscheint dort nur einmal; darunter folgen die
-Songlisten. Die Feednamen sind Themen der Übergabe, keine Bestätigung eines
-Playlistnamens. Bei sehr vielen oder langen eigenen Playlists bzw. Feeds
-wechselt deren Übersicht auf kompakte Zahlen und kann mit „…“ enden. Der Text
+Für direkte OWN-/LIBRARY-Downloadlisten werden die Kanalnamen pro Song als
+`#ENERGY_CHANNELS:`-JSON-Kommentar mitgegeben. LIBRARY behält seine gemeinsame
+Queue, Reihenfolge, Deduplikation und Jahr-Map; bei einem Song aus mehreren
+Kanälen bleiben alle Namen erhalten, ohne zusätzlichen Download. Download,
+Import und Tagesbericht zeigen diese Herkunft einheitlich. Alte Transfers/
+Importprotokolle erhalten keine erfundene Kanalzuordnung. FEED bleibt der
+bestehende thematische Weg über die benannten Sync-Playlists.
+
+Die Übersicht zeigt die Anzahl aktiver Kanäle: Feed-Kanäle mit Name, Thema
+und Anzahl vom Radio-Stream eingelesener Einträge, eigene Kanäle sowie die
+zusammengefassten Library-Kanäle. Library und eigene Playlists behalten ihre Abgleichsummen;
+darunter folgen die fehlenden Songs. Die Kanalzahl umfasst auch Feeds mit null
+beobachteten Titeln; null allein belegt keinen Offline-Status.
+Bei sehr vielen oder langen Kanalnamen kann die Übersicht mit „…“ enden. Der Text
 bleibt innerhalb von Pushovers 1024-Zeichen-Limit (HTML-escaped). Songlisten
 werden nur zwischen ganzen Einträgen gekürzt; nicht angezeigte fehlende Titel
 stehen in einer „… und N weitere“-Zeile.
 
-Die Feed-Zahl zeigt eindeutige Titel in der Übergabedatei, nicht gesammelte
-Spins. „Für charts-sync bereitgestellt“ bestätigt nur die geschriebene
-Übergabedatei, nicht deren Verarbeitung oder einen Playlist-Eintrag. Themen wie
+Die Feed-Kanalzahl zählt gespeicherte Stream-Einträge je Kanal; derselbe Song
+kann mehrfach enthalten sein. Sie zählt weder Downloads noch die deduplizierten
+Titel einer Übergabedatei für ein gemeinsames Thema. Ein Feed
+bestätigt weder die Verarbeitung durch charts-sync noch einen Playlist-Eintrag. Themen wie
 `mundart` und `charts` sind Energy-Übergaben; Apple und Deezer stehen in der
 Quellenübersicht der jeweiligen charts-sync-Meldung. Reine
 Feed-Läufe zeigen keine erfundenen Library-Abgleichzahlen. Die Library-Fehlzahl
@@ -128,6 +236,7 @@ Download-Rückstand mitgezählt.
 | `ENERGY_CHANNELS_FILE` | *(leer)* | Pfad zu einer mehrzeiligen JSON-Datei – hat Vorrang vor `ENERGY_CHANNELS`. |
 | `ENERGY_POLL_SECONDS` | `90` | Poll-Intervall pro Kanal (60–120 s empfohlen). |
 | `ENERGY_MATCH_INTERVAL_MINUTES` | `30` | Wie oft gematcht + geschrieben wird (teurer Library-Scan, daher vom Poll entkoppelt). |
+| `RESYNC_SIGNAL` | `CHARTS_DIR/.resync-requested` | Gemeinsame Anforderung an charts-sync bei erstmaligem nichtleerem Themen-Feed; muss in Energy/Sync auf dieselbe Datei zeigen. Routine-Polls setzen kein Signal. |
 | `ENERGY_TRACK_RETENTION_DAYS` | `30` | Spins älter als X Tage fallen aus dem Puffer. |
 | `ENERGY_MAX_TRACKS_PER_CHANNEL` | `500` | Obergrenze pro Kanal (neueste behalten). |
 | `MATCH_THRESHOLD` | `87` | Match-Schwelle (wie charts-sync). |
@@ -145,6 +254,7 @@ Download-Rückstand mitgezählt.
 | `ENERGY_LIVENESS_DEAD_PROBES_THRESHOLD` | `3` | **Liveness (G2):** Alarm nach so vielen aufeinanderfolgenden toten Proben eines zuvor live gewesenen Kanals (3 tägliche Proben ≈ 3 Tage weg). |
 | `ENERGY_HEALTH_FILE` | `.charts-energy-health.json` | Sidecar-Health-Datei (Detektor-Buchhaltung, **kein** Dashboard-Payload) im `CHARTS_DIR`, fail-open geladen. |
 | `PUSHOVER_SOUND` | `falling` | Benachrichtigungston für diesen Dienst. Leer = Account-Default. |
+| `PUSHOVER_DEVICE_ENERGY` | *(leer)* | Zielgeräte in der zentralen `.env`, kommagetrennt. Leer = keine Nachricht; kein globaler Rückfall. Gerätevalidierung muss erfolgreich sein. |
 
 > Pro `library`-Kanal optional ein `decade`-Override im JSON (z. B.
 > `"decade":"1980"`); ohne wird das Jahrzehnt aus dem Slug `energy80s` →

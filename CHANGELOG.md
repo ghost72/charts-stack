@@ -12,6 +12,75 @@ deployed together, so a single stack version is the honest unit.
 
 ## [Unreleased]
 
+## [2.6.0] - 2026-12-03
+
+### Added
+- Add optional artist interleaving to user-managed M3U playlists without
+  changing rank order in charts or hitparade playlists.
+- Offer library-only play/pause previews in the missing-song review, excluding
+  clearly identified sampler compilations while retaining unknown-origin files.
+
+### Changed
+- Rename the Swiss playlist's displayed title to „Schweizer Musik 🇨🇭“ while
+  keeping its existing `mundart.m3u` filename.
+- Distinguish Energy station and channel names with a middle dot in
+  notifications.
+- Highlight Config tab and section headings consistently; place user settings,
+  slskd and language immediately after required settings in the environment
+  editor, and show a localized label for `TZ`.
+- Clarify that Energy feed channel counts are read from the radio stream,
+  not downloaded songs or library matches.
+- List missing-song snapshots and known download states in Config; allow
+  explicit global mappings to existing library files across chart sources.
+- Move quarantined audio with a confirmed good library replacement to trash;
+  move remaining audio after 90 tracked days, with trash age starting at move.
+- Allow signed-in Config users to reveal and edit individual hidden credentials
+  and existing custom environment values; the eye control inside the field
+  shows visibility and a fixed mask hides value length.
+  Custom-value changes conservatively suggest recreating all stack services.
+- Preserve commented examples for variables that already have active template
+  entries when rebuilding the environment file.
+- Use dark controls and visible keyboard focus throughout the web UIs, with
+  neutral secondary actions and semantic delete/enable button colors.
+- Offer predefined environment-editor choices for fixed-value settings and
+  reject invalid new values server-side while preserving existing/empty values.
+- Use consistent readable source/playlist labels in download, import and digest
+  messages, preserving combined origins without listing a shared song twice.
+- Carry Energy OWN/LIBRARY channel origins through download comments and the
+  manifest without changing queue fairness, deduplication or year-map behavior.
+- Show failed helper connectivity checks in red consistently; retain yellow
+  for reachable throttled iTunes responses and grey for disabled checks.
+- Put missing-metadata counts on separate lines, show a local dated snapshot
+  and explicitly explain manual correction in the tag editor.
+- Use separate `PUSHOVER_DEVICE_<SERVICE>` recipient lists with a shared
+  application token and account key. Empty or unset lists suppress delivery;
+  the former global device list is not inherited. Configure recipients before
+  upgrading, including watchdog alarm recipients.
+- Localize environment-editor descriptions and groups for DE/EN/FR and fill
+  missing Config/Dashboard interface translations without translating values.
+- Require successful Pushover device validation before delivery; separate
+  Songrequest availability recipients from import batch notifications.
+- Check shared state in each service at startup instead of using a separate
+  one-shot container.
+- Keep shared operational state under the stack project instead of the download
+  staging directory. A guarded migration preserves existing state and leaves
+  downloads, music and playlists in their original locations.
+
+### Fixed
+- Compact Hitparade failure text in dashboard tiles without source/HTTP-help
+  URLs, retaining edition dates and error codes; wrap long detail text without
+  changing stored diagnostics or worker behavior.
+- Keep grey and expanded dashboard tiles opaque; distinguish a reachable
+  Hitparade source awaiting its next run from disabled or unreachable sources
+  without rewriting the previous run outcome.
+- Do not mark ListenBrainz server-error responses healthy merely because an
+  HTTP response arrived; preserve its expected tokenless HTTP 400 probe.
+- Stop recanonicalization on conflicting artist/album/file destinations instead
+  of tagging another existing target; preserve occupied case-rename temporary
+  paths, reject ambiguous matches and recognize sanitized filenames.
+- Report transient MusicBrainz year-backfill failures instead of counting a
+  failed lookup as a zero-error pass; retain pending markers and retry budgets.
+
 ## [2.5.0] - 2026-11-26
 
 ### Added

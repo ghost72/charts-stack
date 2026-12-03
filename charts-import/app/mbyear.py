@@ -106,8 +106,8 @@ def _mb_fetch(artist: str, title: str) -> "tuple[dict, bool]":
             resp.raise_for_status()
             data = resp.json()
     except (httpx.HTTPError, ValueError) as e:
-        logger.debug(t("import.yearfill.mb_lookup_failed", artist=artist,
-                       title=title, error=e))
+        logger.warning(t("import.yearfill.mb_lookup_failed", artist=artist,
+                         title=title, error=e))
         return {}, False
     return (data if isinstance(data, dict) else {}), True
 

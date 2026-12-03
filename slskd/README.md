@@ -17,15 +17,17 @@ charts-download/-upgrade/-songrequest  --REST-API-->  slskd
                                                         |
                                            lädt nach  /downloads
                                                         |
-                        = MUSIC_ROOT/Charts (Host)  = /charts (charts-Dienste)
+                        = MUSIC_ROOT/Charts (Host)  = /downloads (charts-import)
                                                         |
                                               charts-import holt die Datei
 ```
 
-Der entscheidende Punkt: slskds **`/downloads`** und das **`/charts`** der
-charts-Dienste zeigen auf **denselben Host-Ordner** (`MUSIC_ROOT/Charts`). Nur so
+Der entscheidende Punkt: slskds **`/downloads`** und **`/downloads`** in
+charts-import zeigen auf **denselben Host-Ordner** (`MUSIC_ROOT/Charts`). Nur so
 findet charts-import die fertigen Downloads. `MUSIC_ROOT` muss daher bei slskd
 und allen charts-Diensten identisch sein.
+`/charts` ist dagegen der separate gemeinsame Betriebszustand aus
+`charts-stack/state/`, kein Download-Ordner und kein Soulseek-Share.
 
 ## Setup
 
@@ -123,10 +125,42 @@ dessen Projekt-Netz – die charts-Dienste erreichen slskd über den Containerna
 | Host-Pfad | Container | Zweck |
 |-----------|-----------|-------|
 | `SLSKD_CONFIG_DIR` | `/app` | slskd.yml + Datenbank (persistent) |
-| `MUSIC_ROOT/Charts` | `/downloads` | Download-Ziel (= `/charts` der charts-Dienste) |
+| `MUSIC_ROOT/Charts` | `/downloads` | Download-Ziel (= `/downloads` in charts-import) |
 | `MUSIC_ROOT/SeedShare` | `/seedmusic` | optionaler Seed-Ordner (Teilen im Netz) |
 
 ## Version
 
 Image ist auf `slskd/slskd:0.26.0` gepinnt (statt `:latest`), für
 reproduzierbare Deployments. Vor einem Update den slskd-Changelog prüfen.
+
+## Suchabschluss und Fehlerdiagnose
+
+Download, Upgrade und Songrequest warten auf **`isComplete` und `endedAt`**.
+In slskd 0.26.0 kann der Completed-Status vor dem letzten Speichern der
+Ergebnisse sichtbar werden. Ein vorzeitiges DELETE kann mit diesem Schreiben
+kollidieren. Erst nach bestätigtem Abschluss werden Ergebnisse gelesen und der
+Suchdatensatz entfernt; Download-Transfers werden dabei nicht gelöscht.
+
+Nach `SEARCH_WAIT_SECONDS` (Standard 25 s) wird nur die betreffende Suche
+gestoppt und bis zu weitere 5 s auf die Finalisierung gewartet. API-Laufzeiten
+kommen hinzu. Bleibt der Abschluss unbestätigt oder scheitert die Status-/Stop-
+Abfrage, wird ein Fehler gemeldet: keine erfundene leere Trefferliste und kein
+DELETE. Eine fehlgeschlagene Bereinigung einer abgeschlossenen Suche wird
+ebenfalls geloggt; erfolgreich gelesene Ergebnisse bleiben nutzbar.
+
+`DbUpdateConcurrencyException` ist kein Beleg für eine defekte Musikdatei oder
+eine zerstörte Datenbank. Nach Übernahme der drei Suchdienste neue Logs prüfen;
+weitere Fehler können andere Schreiber oder ein slskd-Problem betreffen.
+Datenbank und persistentes `/app` nicht löschen, um die Meldung zu beseitigen.
+
+Ein gesundes Login-Healthcheck-Ergebnis garantiert weder erreichbare Peers noch
+fertige Downloads. `restart: unless-stopped` allein startet einen weiterhin
+laufenden, aber `unhealthy` markierten Container **nicht** automatisch neu.
+Peer-Verbindungsfehler getrennt vom Such-/Datenbankfehler untersuchen.
+
+Shares stammen aus der privaten `slskd.yml`, nicht allein aus den Mounts.
+Meldungen über nicht mehr vorhandene lokale Share-Dateien können nach Cleanup
+auf einen veralteten Share-Index hindeuten. Zuerst den konkreten Pfad prüfen,
+danach gegebenenfalls in der slskd-Web-UI neu scannen. `_rejected` sollte nicht
+ungeprüft mitgeteilt werden; Share-Auswahl/Ausschlüsse bewusst in der bestehenden
+Konfiguration prüfen. Keine Live-Konfiguration durch Beispiele ersetzen.

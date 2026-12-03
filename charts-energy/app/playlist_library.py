@@ -29,7 +29,8 @@ def _key(artist: str, title: str) -> str:
     return f"{(artist or '').lower()}|{(title or '').lower()}"
 
 
-def write_missing(missing: list[tuple], file_name: str) -> str:
+def write_missing(missing: list[tuple], file_name: str,
+                  channels: "dict[tuple[str, str], list[str]] | None" = None) -> str:
     """
     Write the missing list in the charts-download format ("  <pos>. <artist> -
     <title>") - EXACTLY like the other services, WITHOUT any year character.
@@ -39,14 +40,20 @@ def write_missing(missing: list[tuple], file_name: str) -> str:
     (write_year_map), purely into the metadata.
     missing: 6-tuple (pos, artist, title, year, is_fallback, decade) - only
     pos/artist/title are used here; the rest is ignored.
+    channels: optional (artist, title) -> names; written before each song as
+    a JSON comment, without altering chart positions or the year map.
     """
     os.makedirs(config.CHARTS_DIR, exist_ok=True)
     missing_path = os.path.join(config.CHARTS_DIR, file_name)
 
     header = t("energy.library.missing_file.header",
                date=datetime.now().strftime("%d.%m.%Y %H:%M")).split("\n")
-    body = [f"{pos:>3}. {artist} - {title}"
-            for pos, artist, title, *_rest in missing]
+    body = []
+    for pos, artist, title, *_rest in missing:
+        names = (channels or {}).get((artist, title), [])
+        if names:
+            body.append("#ENERGY_CHANNELS: " + json.dumps(names, ensure_ascii=False))
+        body.append(f"{pos:>3}. {artist} - {title}")
     content = "\n".join(header + body) + "\n"
 
     tmp_path = missing_path + ".tmp"

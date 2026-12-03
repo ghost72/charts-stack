@@ -29,12 +29,13 @@ polling/matching/output and writes status "idle" (gray tile, not an error).
 import logging
 import os
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
 
 from . import (config, discover, feed, health, icy, library, notify,
                notify_budget, playlist,
-               playlist_library, presence, state, status)
+               playlist_library, presence, song_mappings, state, status)
 from . import year as year_mod
 from .i18n import t
 
@@ -75,15 +76,50 @@ def poll_once() -> int:
     try:
         state.save(st)
     except OSError as e:
-        # The in-memory accumulation survives; the next cycle retries.
-        logger.warning(t("energy.icy.read_failed", slug="state", error=e))
+        logger.error(t("energy.poll.write_failed", error=e))
+        raise
+    _feed_results(st)
     return new_count
+
+
+def _feed_results(st: dict, publish: bool = True) -> list[dict]:
+    themes: dict[str, list[list[dict]]] = {}
+    for channel in config.active_channels():
+        if channel.mode == "feed":
+            themes.setdefault(channel.theme, []).append(state.tracks_for(st, channel.slug))
+    results = []
+    for theme, track_lists in themes.items():
+        if not any(track_lists):
+            if publish:
+                logger.info(t("energy.feed.skipped", theme=theme))
+            continue
+        if publish:
+            first_publication = not os.path.exists(feed._feed_path(theme))
+            feed.write(theme, track_lists)
+            if first_publication:
+                try:
+                    with open(config.RESYNC_SIGNAL, "w", encoding="utf-8") as fh:
+                        fh.write("resync")
+                except OSError as error:
+                    logger.error(t("energy.feed.sync_failed", error=error))
+                    raise
+                logger.info(t("energy.feed.sync_requested", theme=theme))
+        results.append({"theme": theme, "count": len(feed.merge_tracks(track_lists))})
+    return results
+
+
+def _channel_title(channel) -> str:
+    if channel.title != channel.slug:
+        return channel.title
+    return next((name for name, slug, _ in discover.CONFIRMED_CHANNELS
+                 if slug == channel.slug), channel.slug)
 
 
 def _match_library_channel(channel, tracks: list[dict], lib, start_pos: int,
                            out_missing: list[tuple[int, str, str, str, bool, str]],
                            out_present: list[tuple[str, str, str]],
-                           seen_tracks: set[str]) -> int:
+                           seen_tracks: set[str],
+                           origins: "dict[str, list[str]] | None" = None) -> int:
     """
     Match one LIBRARY-mode channel against the library (no .m3u written).
 
@@ -106,6 +142,11 @@ def _match_library_channel(channel, tracks: list[dict], lib, start_pos: int,
         artist = entry.get("artist", "")
         title = entry.get("title", "")
         track_key = f"{library.normalize(artist)}|{library.normalize(title)}"
+        if origins is not None:
+            names = origins.setdefault(track_key, [])
+            name = _channel_title(channel)
+            if name not in names:
+                names.append(name)
         if artist and title and track_key in seen_tracks:
             continue
         if artist and title:
@@ -117,7 +158,8 @@ def _match_library_channel(channel, tracks: list[dict], lib, start_pos: int,
         # IGNORE_COMPILATIONS) counts as present, so the song is NOT re-queued
         # for download and gets NO year-map entry. Mirrors charts-songrequest's
         # find_existing; runs only on the missing path, find_match is untouched.
-        present = track is not None or (
+        present = song_mappings.find_current(
+            config.CHARTS_DIR, config.MUSIC_DIR, artist, title) is not None or track is not None or (
             presence.find_existing(config.MUSIC_DIR, artist, title) is not None)
         if present:
             out_present.append((artist, title, yr))
@@ -131,11 +173,13 @@ def _match_library_channel(channel, tracks: list[dict], lib, start_pos: int,
     return pos
 
 
-def run_match() -> dict:
+def run_match(publish_feeds: bool = True) -> dict:
     """
     One match + output run over the accumulated state.
 
-    Builds the library index once, then for each active channel:
+    Direct runs publish non-empty FEED themes first. The scheduler's worker
+    passes publish_feeds=False; only the polling thread writes those files.
+    Builds the library index once if any OWN/LIBRARY channels are active:
       - OWN     mode: match the channel's accumulated tracks, write the .m3u and
         the missing file (synthetic positions by first_seen desc).
       - FEED    mode: gather the channel's tracks per theme for the handoff
@@ -155,15 +199,13 @@ def run_match() -> dict:
     logger.info(t("energy.run.start", channels=len(channels)))
 
     st = state.load()
-    lib = library.build_index(config.MUSIC_DIR)
 
     total_tracks = 0
     total_matched = 0
     total_missing = 0
     own_channels = 0
-    # Collect FEED-mode track lists grouped by theme.
-    feed_themes: dict[str, list[list[dict]]] = {}
     results: list[dict] = []
+    channel_results: list[dict] = []
     # LIBRARY-mode accumulators, shared across all library channels (one missing
     # file + the shared year map). 6-tuple (pos, artist, title, year,
     # is_fallback, decade) for the missing songs; 3-tuple (artist, title, year)
@@ -172,25 +214,38 @@ def run_match() -> dict:
     library_missing_by_channel: list[list[tuple[int, str, str, str, bool, str]]] = []
     library_present: list[tuple[str, str, str]] = []
     library_seen_tracks: set[str] = set()
+    library_origins: dict[str, list[str]] = {}
     library_channels_observed = True
     lib_pos = 0
 
     for channel in channels:
         tracks = state.tracks_for(st, channel.slug)
         total_tracks += len(tracks)
+        channel_results.append({"title": _channel_title(channel),
+                                "mode": channel.mode, "theme": channel.theme, "count": len(tracks)})
 
         if channel.mode == "feed":
-            feed_themes.setdefault(channel.theme, []).append(tracks)
             logger.info(t("energy.channel.done", slug=channel.slug,
                           tracks=len(tracks)))
+
+    # Radio handoffs do not depend on the library or its potentially slow matching.
+    feed_results = _feed_results(st, publish=publish_feeds)
+
+    lib = (library.build_index(config.MUSIC_DIR)
+           if any(channel.mode != "feed" for channel in channels) else None)
+
+    for channel in channels:
+        if channel.mode == "feed":
             continue
+        assert lib is not None
+        tracks = state.tracks_for(st, channel.slug)
 
         if channel.mode == "library":
             library_channels_observed = library_channels_observed and bool(tracks)
             first_missing = len(library_missing)
             lib_pos = _match_library_channel(
                 channel, tracks, lib, lib_pos, library_missing, library_present,
-                library_seen_tracks)
+                library_seen_tracks, library_origins)
             library_missing_by_channel.append(library_missing[first_missing:])
             continue
 
@@ -200,6 +255,10 @@ def run_match() -> dict:
         for pos, entry in enumerate(tracks, start=1):
             artist = entry.get("artist", "")
             title = entry.get("title", "")
+            mapped = song_mappings.find_current(config.CHARTS_DIR, config.MUSIC_DIR, artist, title)
+            if mapped:
+                matched.append((pos, artist, title, mapped))
+                continue
             track, _score = lib.find_match(artist, title, config.MATCH_THRESHOLD)
             if track:
                 matched.append((pos, artist, title, track.path))
@@ -217,8 +276,9 @@ def run_match() -> dict:
             else:
                 missing.append((pos, artist, title))
 
-        playlist.write_playlist(matched, channel.playlist, channel.title)
-        playlist.write_missing(missing, channel.missing)
+        playlist.write_playlist(matched, channel.playlist, channel.title,
+                                mix=channel.playlist in playlist.mixed_playlists())
+        playlist.write_missing(missing, channel.missing, channels=[_channel_title(channel)])
         own_channels += 1
         total_matched += len(matched)
         total_missing += len(missing)
@@ -229,17 +289,6 @@ def run_match() -> dict:
             "missing_songs": missing,
         })
         logger.info(t("energy.channel.done", slug=channel.slug, tracks=len(tracks)))
-
-    # One handoff file per FEED theme (merged across channels sharing it).
-    feed_results: list[dict] = []
-    for theme, track_lists in feed_themes.items():
-        total = sum(len(tl) for tl in track_lists)
-        if total == 0:
-            # No accumulated spins for this theme yet - nothing to hand off.
-            logger.info(t("energy.feed.skipped", theme=theme))
-            continue
-        feed.write(theme, track_lists)
-        feed_results.append({"theme": theme, "count": len(feed.merge_tracks(track_lists))})
 
     # LIBRARY output: write the single shared missing file + the shared year map
     # ONCE across all library channels (year map for the MISSING list only).
@@ -253,14 +302,17 @@ def run_match() -> dict:
     if library_missing or library_present:
         if library_missing or library_channels_observed:
             playlist_library.write_missing(
-                library_missing, config.LIBRARY_MISSING_FILE)
+                library_missing, config.LIBRARY_MISSING_FILE,
+                channels={(artist, title): library_origins[
+                    f"{library.normalize(artist)}|{library.normalize(title)}"]
+                    for _pos, artist, title, *_rest in library_missing})
         playlist_library.write_year_map(library_missing)
         library_results = {
             "to_load": library_missing,
             "present": library_present,
         }
 
-    _notify(results, feed_results, library_results)
+    _notify(results, feed_results, library_results, channel_results)
 
     logger.info(t("energy.run.done"))
     return {
@@ -293,7 +345,8 @@ def _overview(parts: list[str], compact: list[str]) -> str:
 
 
 def _notify(results: list[dict], feed_results: list[dict] | None = None,
-            library_results: dict | None = None) -> None:
+            library_results: dict | None = None,
+            channel_results: list[dict] | None = None) -> None:
     """Pushover message with the OWN match results + FEED summary + LIBRARY."""
     feed_results = feed_results or []
     if not results and not feed_results and not library_results:
@@ -318,7 +371,22 @@ def _notify(results: list[dict], feed_results: list[dict] | None = None,
                    matched=r["matched"], missing=r["missing"]) for r in results],
                 [f"✅{r['matched']} ⬇{r['missing']}" for r in results]),
         ])
-    if feed_results:
+    if channel_results:
+        if head:
+            head.append("")
+        lines = []
+        library_channels = [row["title"] for row in channel_results if row["mode"] == "library"]
+        for row in channel_results:
+            if row["mode"] == "feed":
+                lines.append(t("energy.notify.channel_feed", title=row["title"],
+                               theme=row["theme"], count=row["count"]))
+            elif row["mode"] == "own":
+                lines.append(t("energy.notify.channel_own", title=row["title"]))
+        if library_channels:
+            lines.append(t("energy.notify.channel_library", titles=", ".join(library_channels)))
+        head.extend([t("energy.notify.channels_header", count=len(channel_results)),
+                     _overview(lines, lines)])
+    elif feed_results:
         if head:
             head.append("")
         head.extend([
@@ -371,9 +439,9 @@ def _next_match_dt(now: datetime) -> datetime:
     return now + timedelta(minutes=config.ENERGY_MATCH_INTERVAL_MINUTES)
 
 
-def _next_match_iso() -> str:
+def _next_match_iso(base: datetime | None = None) -> str:
     """Next scheduled match as local ISO time with timezone offset."""
-    return _next_match_dt(datetime.now()).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
+    return _next_match_dt(base or datetime.now()).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
 # Counter keys (literal, dashboard payload) -> i18n key for the readable label.
@@ -492,7 +560,7 @@ def _structural_reason_msg(reasons: list[str], health_map: dict) -> str:
     return " ".join(parts)
 
 
-def _guarded_run() -> None:
+def _guarded_run(publish_feeds: bool = True) -> None:
     """Run run_match(), evaluate the structural-break verdict, write status."""
     next_run = _next_match_iso()
     if not config.ENERGY_ENABLED:
@@ -508,7 +576,7 @@ def _guarded_run() -> None:
     last_run_end_prev = _last_run_end_prev()
     status.start()
     try:
-        result = run_match() or {}
+        result = run_match(publish_feeds=publish_feeds) or {}
         counters = {k: v for k, v in result.items() if isinstance(v, (int, float))}
 
         # Structural-break evaluation (FIXED order, design G1 §Evaluation order):
@@ -647,51 +715,45 @@ def main() -> None:
     status.set_channels([{"slug": c.slug, "mode": c.mode, "enabled": c.enabled}
                          for c in config.CHANNELS])
 
-    if config.ENERGY_ENABLED and config.RUN_ON_START:
-        poll_once()
-        _guarded_run()
-    elif config.RUN_ON_START:
-        # Disabled: still write the idle status tile right away.
-        _guarded_run()
-
-    # Poll on the fast cadence; run match+output on the slower interval. The
-    # loop sleeps the poll interval (with a 30 s floor) and triggers a match
-    # whenever the interval has elapsed. Both short-circuit on disabled.
     poll_sleep = max(30, config.ENERGY_POLL_SECONDS)
     match_interval = timedelta(minutes=config.ENERGY_MATCH_INTERVAL_MINUTES)
     last_match = datetime.now()
-    # Third cadence (G2): daily liveness re-probe of the KNOWN channel list.
-    # Runs INLINE on this single poll/match/liveness loop (no background thread -
-    # see design §NIT-5). An optional first pass at startup (ENERGY_LIVENESS_
-    # ON_START) gives a fresh container a map immediately.
     liveness_interval = timedelta(hours=config.ENERGY_LIVENESS_INTERVAL_HOURS)
     last_liveness = datetime.now()
-    if config.ENERGY_ENABLED and config.RUN_ON_START \
-            and config.ENERGY_LIVENESS_ON_START:
-        run_liveness()
+    initial_liveness = config.RUN_ON_START and config.ENERGY_LIVENESS_ON_START
 
-    while True:
-        time.sleep(poll_sleep)
-        now = datetime.now()
-        # Keep next_run current at every tick so the dashboard never shows
-        # "overdue". set_next_run touches ONLY next_run, preserving an
-        # idle/disabled status set by _guarded_run.
-        status.set_next_run(_next_match_iso())
-
-        if not config.ENERGY_ENABLED:
-            # Disabled: refresh the idle tile and do no work.
+    # Poll owns state/feeds. One worker serializes matching, health and status
+    # writes; no backlog is submitted while it is busy.
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="energy-match") as executor:
+        pending: Future[None] | None = None
+        if config.ENERGY_ENABLED and config.RUN_ON_START:
+            poll_once()
+            pending = executor.submit(_guarded_run, False)
+        elif config.RUN_ON_START:
             _guarded_run()
-            continue
 
-        poll_once()
+        while True:
+            time.sleep(poll_sleep)
+            now = datetime.now()
+            if not config.ENERGY_ENABLED:
+                _guarded_run()
+                continue
 
-        if now - last_match >= match_interval:
-            _guarded_run()
-            last_match = now
+            poll_once()
+            if pending is not None:
+                if not pending.done():
+                    continue
+                pending.result()
+                pending = None
 
-        if now - last_liveness >= liveness_interval:
-            run_liveness()
-            last_liveness = now
+            status.set_next_run(_next_match_iso(last_match))
+            if initial_liveness or now - last_liveness >= liveness_interval:
+                pending = executor.submit(run_liveness)
+                initial_liveness = False
+                last_liveness = now
+            elif now - last_match >= match_interval:
+                pending = executor.submit(_guarded_run, False)
+                last_match = now
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ import time
 from datetime import datetime
 
 from . import (config, deezer, flashback, library, notify, notify_budget,
-               presence, status,
+               presence, song_mappings, status,
                year as year_mod)
 from .errors import FetchError
 from .i18n import t
@@ -217,7 +217,8 @@ def run_once() -> tuple[dict, list[str], int, int]:
                 # (present.append + matched_count, no pos/missing/year-map).
                 # Mirrors charts-songrequest's find_existing / charts-energy;
                 # runs only on the missing path, find_match is untouched.
-                present_hit = track is not None or (
+                present_hit = song_mappings.find_current(
+                    config.CHARTS_DIR, config.MUSIC_DIR, artist, title) is not None or track is not None or (
                     presence.find_existing(config.MUSIC_DIR, artist, title)
                     is not None)
                 if present_hit:
