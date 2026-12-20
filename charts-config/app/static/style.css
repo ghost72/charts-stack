@@ -104,7 +104,10 @@ main { padding: 16px 20px 40px; max-width: 1100px; margin: 0 auto; }
 }
 .missing-row button:disabled { opacity: .55; cursor: not-allowed; }
 .missing-candidate { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; }
-.missing-candidate > button:first-child { flex: 1; min-width: 0; text-align: left; }
+.missing-candidate > .missing-choice { flex: 1; min-width: 0; text-align: left; }
+.missing-row .missing-candidate > .missing-play {
+  width: 36px; height: 36px; padding: 0; text-align: center;
+}
 .missing-row > input, .missing-row > button { margin: 6px 6px 0 0; }
 .missing-row > div > button { display: block; margin-top: 6px; text-align: left; }
 section { margin-bottom: 28px; }
@@ -1011,12 +1014,15 @@ body.login {
   max-width: 480px; width: 100%; box-shadow: 0 8px 32px rgba(0, 0, 0, .4);
 }
 .te-modal-card h3 { margin: 0 0 .6rem; font-size: 1.05rem; }
-#artist-rename-dialog, #artist-delete-dialog {
+#artist-rename-dialog, #artist-delete-dialog, #missing-mapping-dialog {
   color: var(--fg); border: 1px solid var(--border);
   width: min(480px, calc(100% - 2rem)); max-height: calc(100% - 2rem);
   overflow: auto; color-scheme: dark;
 }
-#artist-rename-dialog::backdrop, #artist-delete-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+#artist-rename-dialog::backdrop, #artist-delete-dialog::backdrop,
+#missing-mapping-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+#missing-mapping-dialog form { display: block; margin: 0; }
+#missing-mapping-question { white-space: pre-wrap; overflow-wrap: anywhere; }
 #artist-rename-name {
   display: block; width: 100%; margin: .5rem 0 1rem; padding: 9px 12px;
   background: var(--bg); color: var(--fg);

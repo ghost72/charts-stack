@@ -12,6 +12,28 @@ deployed together, so a single stack version is the honest unit.
 
 ## [Unreleased]
 
+## [2.7.1] - 2026-12-20
+
+Long-term operation of these changes has not yet been verified.
+
+### Fixed
+- Prevent reverse library searches from matching a short title inside an
+  unrelated word.
+- Rotate searched songs and, when source fairness is enabled, sources across
+  runs so recurring empty results and global limits do not starve a backlog.
+- Keep the scene download queue available while sync collects sources and
+  atomically replace it afterwards, avoiding transient lost rotation markers.
+- Retry Deezer genre-chart and playlist timeouts up to three attempts.
+- Avoid duplicate Sync/Watchdog status notifications after confirmed delivery,
+  retaining Watchdog as a fallback if Sync could not deliver.
+
+### Changed
+- Place a compact play/pause button before library mapping search results.
+- Allow Enter to trigger the corresponding library mapping search.
+- Use a dark, keyboard-accessible confirmation dialog for song mapping changes.
+- Group the dashboard's YouTube observations by manual and automatic attempts,
+  highlighting each outcome while retaining the overall status rules.
+
 ## [2.7.0]
 
 At preparation, the latest download fixes had not yet completed multi-day NAS

@@ -156,7 +156,16 @@ def fetch_playlist_source(kind: str, source_id: str, limit: int) -> list[ChartTr
     feed = config.Feed("deezer", limit, deezer_type=kind, source=source_id)
     with httpx.Client(timeout=30.0, headers={"User-Agent": "charts-sync/1.0"},
                       follow_redirects=True) as client:
-        tracks = _fetch_deezer_feed(feed, client, strict=True)
+        for attempt in range(1, 4):
+            try:
+                tracks = _fetch_deezer_feed(feed, client, strict=True)
+                break
+            except httpx.TimeoutException as exc:
+                if attempt == 3:
+                    raise
+                logger.warning("Deezer %s %s timed out (attempt %s/3): %s; retrying in %ss",
+                               kind, source_id, attempt, exc, attempt)
+                time.sleep(attempt)
     if not tracks:
         raise ValueError(f"Deezer {kind} {source_id} returned no usable tracks")
     unique = {}

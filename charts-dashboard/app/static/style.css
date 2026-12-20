@@ -147,6 +147,10 @@ section h2 {
 .tile.muted { border-left-color: #5a5168; --tile-accent: #5a5168; }
 .t-title { font-weight: 600; margin-bottom: 8px; font-size: .98rem; }
 .line { font-size: .85rem; color: var(--fg); margin: 3px 0; line-height: 1.35; }
+.yt-heading { display: block; font-weight: 600; margin-top: 8px; }
+.yt-outcome.ok { color: #9de3bb; }
+.yt-outcome.err { color: #ffaaaa; }
+.yt-outcome.muted { color: var(--muted); }
 .desc { color: var(--muted); font-style: italic; font-size: .78rem; display: block;
         margin-top: 8px; padding-top: 6px; border-top: 1px solid #37304733; }
 .muted-txt { color: var(--muted); }

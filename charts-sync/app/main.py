@@ -254,10 +254,12 @@ def _sync_source(chart_source, lib, state: dict) -> str:
     try:
         if (not getattr(chart_source, "_collect_artist_scenes", False)
                 and getattr(chart_source, "name", "") == config.CHARTS_ARTIST_PLAYLIST):
-            _clear_scene_downloads()
             _apply_scene_playlist_changes()
         chart_tracks = deezer.fetch_chart(chart_source)
     except Exception as e:
+        if (not getattr(chart_source, "_collect_artist_scenes", False)
+                and getattr(chart_source, "name", "") == config.CHARTS_ARTIST_PLAYLIST):
+            _clear_scene_downloads()
         logger.error(t("sync.source.fetch_failed", name=chart_source.title, error=e))
         return "error"
     scenes = getattr(chart_source, "scene_tracks", {})
@@ -342,27 +344,29 @@ def _write_scene_missing(download_tracks, find_path, *, genre_rules: dict | None
             previous = pending.get(key)
             if previous is None or rank < previous[0]:
                 pending[key] = (rank, track.artist, track.title)
-    if pending:
-        with playlist_rules.selection_lock(config.CHARTS_DIR):
-            selection = artist_catalog.load_selection()
-            active = {scene for limits in artist_catalog.scene_download_limits(selection).values()
-                      for scene in limits}
-            active.update(artist_catalog.normalize_name(name)
-                          for name, rule in (genre_rules or {}).items()
-                          if selection.get("genre_playlists", {}).get(name) == rule
-                          and ("genre_id" in rule or "sources" in rule)
-                          and artist_catalog.scene_filename(name)
-                          not in artist_catalog.blocked_scene_filenames(selection))
-            retained = {
-                key: {scene for scene in sources if artist_catalog.normalize_name(scene) in active}
-                for key, sources in pending_scenes.items()
-            }
-            pending = {key: entry for key, entry in pending.items() if retained[key]}
-            playlist.write_missing(
-                sorted(pending.values()), artist_catalog.SCENE_MISSING_FILE,
-                scene_sources={(entry[1], entry[2]): sorted(retained[key])
-                               for key, entry in pending.items()},
-            )
+    if not pending:
+        _clear_scene_downloads()
+        return
+    with playlist_rules.selection_lock(config.CHARTS_DIR):
+        selection = artist_catalog.load_selection()
+        active = {scene for limits in artist_catalog.scene_download_limits(selection).values()
+                  for scene in limits}
+        active.update(artist_catalog.normalize_name(name)
+                      for name, rule in (genre_rules or {}).items()
+                      if selection.get("genre_playlists", {}).get(name) == rule
+                      and ("genre_id" in rule or "sources" in rule)
+                      and artist_catalog.scene_filename(name)
+                      not in artist_catalog.blocked_scene_filenames(selection))
+        retained = {
+            key: {scene for scene in sources if artist_catalog.normalize_name(scene) in active}
+            for key, sources in pending_scenes.items()
+        }
+        pending = {key: entry for key, entry in pending.items() if retained[key]}
+        playlist.write_missing(
+            sorted(pending.values()), artist_catalog.SCENE_MISSING_FILE,
+            scene_sources={(entry[1], entry[2]): sorted(retained[key])
+                           for key, entry in pending.items()},
+        )
 
 
 def _order_matched(chart_source, matched, state: dict):
@@ -552,15 +556,29 @@ def run_sync() -> tuple[dict, int, int, dict]:
     written into counters. EVERY return site yields the same 4-tuple shape so
     _guarded_sync's four-value unpack can never raise ValueError.
     """
-    logger.info(t("sync.run.start", sources=len(config.CHARTS)))
+    published = False
 
-    _clear_scene_downloads()
+    def publish_scene_missing(download_tracks, find_path, *, genre_rules=None):
+        nonlocal published
+        _write_scene_missing(download_tracks, find_path, genre_rules=genre_rules)
+        published = True
+
+    try:
+        return _run_sync(publish_scene_missing)
+    finally:
+        if not published:
+            _clear_scene_downloads()
+
+
+def _run_sync(publish_scene_missing) -> tuple[dict, int, int, dict]:
+    logger.info(t("sync.run.start", sources=len(config.CHARTS)))
 
     selection = artist_catalog.load_selection()
     if not config.CHARTS and not selection.get("genre_playlists"):
         if any(selection.get(field) for field in
                ("pending_scene_deletions", "disabled_scene_playlists", "scene_files")):
             _apply_scene_playlist_changes()
+        publish_scene_missing([], lambda *_: None)
         logger.warning(t("sync.run.no_sources"))
         # MEDIUM-1: match the 4-tuple arity. attempted == 0 means the
         # whole_run_empty guard (attempted > 0 and produced == 0) is False, so
@@ -582,8 +600,8 @@ def run_sync() -> tuple[dict, int, int, dict]:
     _write_genre_playlists(lib)
     genre_downloads, genre_rules, genre_errors = _sync_deezer_genres(lib)
     if not config.CHARTS:
-        _write_scene_missing(genre_downloads, lambda artist, title: _library_path(lib, artist, title),
-                             genre_rules=genre_rules)
+        publish_scene_missing(genre_downloads, lambda artist, title: _library_path(lib, artist, title),
+                              genre_rules=genre_rules)
         if genre_errors:
             raise RuntimeError("Deezer genre playlists failed: " + "; ".join(genre_errors))
         logger.info(t("sync.run.done"))
@@ -634,13 +652,13 @@ def run_sync() -> tuple[dict, int, int, dict]:
                 scene_paths[key] = _library_path(lib, artist, title)
             return scene_paths[key]
 
-        _write_scene_missing(download_tracks + genre_downloads, find_path, genre_rules=genre_rules)
+        publish_scene_missing(download_tracks + genre_downloads, find_path, genre_rules=genre_rules)
         _write_scene_playlists(scenes, find_path, filenames)
     else:
         logger.warning("Scene playlists were not regenerated because a chart source failed; "
-                       "the scene download queue remains empty.")
-        _write_scene_missing(genre_downloads, lambda artist, title: _library_path(lib, artist, title),
-                             genre_rules=genre_rules)
+                       "scene download requests from those sources are omitted.")
+        publish_scene_missing(genre_downloads, lambda artist, title: _library_path(lib, artist, title),
+                              genre_rules=genre_rules)
     _save_state(state)
     try:
         health.save(health_map)
@@ -679,7 +697,7 @@ def _prev_status() -> str:
     return val if isinstance(val, str) else "ok"
 
 
-def _alert_structural(message: str, was_error_before: bool) -> None:
+def _alert_structural(message: str, was_error_before: bool) -> bool:
     """
     Pushover alarm on a structural break - only on state change, when
     NOTIFY_ONLY_ON_CHANGE is set, so the persisting outage does not re-alarm on
@@ -688,8 +706,8 @@ def _alert_structural(message: str, was_error_before: bool) -> None:
     """
     if config.NOTIFY_ONLY_ON_CHANGE and was_error_before:
         logger.info(t("sync.alert.still_failing"))
-        return
-    notify.send(t("sync.alert.structural_title"), message)
+        return True
+    return notify.send(t("sync.alert.structural_title"), message)
 
 
 def _structural_reason_msg(whole_run_empty: bool, attempted: int,
@@ -710,6 +728,7 @@ def _guarded_sync() -> None:
     """Run run_sync(), evaluate the structural-break verdict, write status."""
     # Remember the previous status BEFORE start() (start() sets 'running').
     prev_status = _prev_status()
+    owned_error = status._read().get("error_notification_owner") == "charts-sync"
     status.start()
     try:
         counters, produced, attempted, health_map = run_sync()
@@ -724,23 +743,25 @@ def _guarded_sync() -> None:
 
         if whole_run_empty or dead_sources:
             reason = _structural_reason_msg(whole_run_empty, attempted, dead_sources)
+            delivered = _alert_structural(reason, prev_status == "error" and owned_error)
             # counters unchanged; produced/attempted/health never enter it.
             status.finish("error",
                           t("sync.status.structural_error", reason=reason),
-                          counters, _next_run_iso())
-            _alert_structural(reason, prev_status == "error")
+                          counters, _next_run_iso(),
+                          error_notification_owner="charts-sync" if delivered else "")
             return
 
         parts = [f"{v} {k}" for k, v in counters.items() if isinstance(v, (int, float)) and v]
         msg = ", ".join(parts) if parts else "nichts zu tun"
         status.finish("ok", msg, counters, _next_run_iso())
-        if prev_status == "error":
+        if prev_status == "error" and owned_error:
             notify.send(t("notify.title", service="charts-sync"),
                         t("sync.notify.structural_recovered"))
     except Exception as e:
         logger.exception(t("sync.unexpected_error", error=e))
-        status.finish("error", str(e), {}, _next_run_iso())
-        _alert_structural(str(e), prev_status == "error")
+        delivered = _alert_structural(str(e), prev_status == "error" and owned_error)
+        status.finish("error", str(e), {}, _next_run_iso(),
+                      error_notification_owner="charts-sync" if delivered else "")
 
 
 def main() -> None:

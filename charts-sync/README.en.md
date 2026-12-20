@@ -796,8 +796,12 @@ hashless `charts-<scene-name>.m3u` before fetching feeds. Migration retains
 all entries and never replaces an existing destination. A collision stops
 the run with a logged error. Navidrome may import the renamed M3U as a new playlist.
 Display titles are the chosen scene names without a fixed prefix. All sources
-are collected before writing the combined scene output. If a feed fails,
-the contents of the possibly already renamed scene M3Us are retained and the scene download queue stays empty.
+are collected before writing the combined scene output. The previous download
+queue remains readable while collection runs and may contain stale entries
+until publication. It is then atomically replaced, even when empty. If a feed
+fails, existing scene M3Us are retained and incomplete scene contributions are
+omitted from the newly published queue. A Python exception before publication
+clears the old queue; a hard process interruption may leave it in place.
 **Genre playlists:** charts-config stores rules in
 `.charts-artist-selection.json`. Existing single-genre rules with `genre_id`,
 `genre_name` and `limit` remain valid; `/chart/<genre-id>/tracks` supplies
@@ -806,10 +810,16 @@ Energy Xmas feed (`genre-xmas`), each with its own limit. Duplicate tracks are
 merged; only source tracks are matched against the library, without local genre
 tags or Last.fm genre guesses as selection sources. If any source is unavailable,
 empty, stale or invalid, the existing
-playlist is preserved and that rule creates no new download requests. Config
+playlist is preserved and that rule creates no new download requests. Deezer
+genre charts and public playlists retry timeouts at most three times, waiting
+one and then two seconds between attempts; persistent errors remain visible. Config
 and Sync must both be updated before new rules are used. Existing scene and
 single-genre rules are unchanged. See [Energy Xmas setup](../charts-energy/README.en.md#energy-xmas-for-genre-playlists)
 for configuration and troubleshooting.
+If Pushover accepts the Sync error notification for at least one device, Sync
+also owns its recovery notice and Watchdog does not duplicate that status
+alert. Without confirmed acceptance Watchdog remains the fallback; container
+and connectivity alerts remain independent.
 Existing library copies use the usual matching/presence helpers; paths are
 deduplicated in chart order into hashless `charts-<name>.m3u` files with
 `#CHARTS-STACK:GENRE-PLAYLIST`.

@@ -8,12 +8,15 @@ Verbindung angemeldet, wird die Suche einmal mit neuer Such-ID wiederholt;
 weitere Fehler brechen den Lauf wie bisher ab.
 Es wird kein leerer Treffer erfunden und kein Cooldown für den API-Fehler gesetzt.
 
-Wenn bei einem Titel alle geeigneten Soulseek-Anbieter beim Enqueue scheitern,
-wird er innerhalb seiner Quelle hinter noch nicht so gescheiterte Titel
-zurückgestellt. Scheitern auch diese, wechseln sich die Titel über die Läufe ab.
-Die Reihenfolge bleibt über Neustarts erhalten; ein erfolgreicher Auftrag oder
-das Verschwinden aus den Fehllisten entfernt die Markierung. Energy nutzt
-weiterhin seine eigene Rotation. Limits und Qualitätsfilter bleiben unverändert.
+Tatsächlich gesuchte Titel wandern innerhalb ihrer Quelle ans Ende der
+Suchreihenfolge – auch bei leeren Treffern oder gescheitertem Enqueue. Neue
+Titel reihen sich hinter bereits wartende ein. Die Reihenfolge überlebt
+Neustarts. Bei aktivem `MAX_PER_SOURCE` rotieren auch die Quellen über mehrere
+Läufe, wenn `MAX_PER_RUN` nicht für alle reicht. Cooldowns, Limits und
+Qualitätsfilter bleiben unverändert.
+Bestehende Energy- und Enqueue-Fehlerreihenfolgen werden beim Umstieg
+berücksichtigt; ein erfolgreicher Auftrag oder das Verschwinden aus den
+Fehllisten entfernt die Enqueue-Fehlermarkierung.
 Das behebt keine Peer-Verbindung und garantiert keine vollständige Playlist.
 Ein unklarer Enqueue-Fehler löst weiterhin keinen YouTube-Fallback aus.
 
@@ -293,12 +296,14 @@ Ein Lauf (`run_once`):
 2. **missing lesen** – eine oder mehrere `missing.txt` parsen (`MISSING_FILES`),
    nach Chart-Position sortieren, Duplikate (gleicher Song in mehreren Charts)
    zusammenfassen.
-   Innerhalb der gemeinsamen Energy-Library-Fehlliste kommen nie oder zuletzt
-   am längsten nicht gesuchte Titel zuerst. Die Suchreihenfolge steht im
-   bestehenden Download-State und überlebt Neustarts; Testläufe und slskd-
-   API-Fehler setzen sie nicht weiter. Eine mit HTTP 400 abgelehnte
-   Suchanfrage zählt im Live-Modus als Versuch. `ENERGY_LIBRARY_MISSING_FILE`
-   identifiziert die Liste. Andere Quellen behalten ihre bisherige Reihenfolge.
+   Innerhalb jeder Quelle kommen wartende Titel entsprechend ihrer gespeicherten
+   Suchreihenfolge an die Reihe. Neue Titel werden hinten eingereiht. Die
+   Reihenfolge steht im bestehenden Download-State und überlebt Neustarts;
+   Testläufe und slskd-API-Fehler setzen sie nicht weiter. Eine mit HTTP 400
+   abgelehnte Suchanfrage zählt im Live-Modus als Versuch. Der bestehende
+   Energy-Stand wird übernommen; `ENERGY_LIBRARY_MISSING_FILE` identifiziert
+   diese Liste. Die Hauptquelle bestimmt bei mehrfach zugeordneten Titeln die
+   Fairness. Bei `MAX_PER_SOURCE=0` bleibt die Quellenrotation ausgeschaltet.
 3. **verbinden** – slskd-Client über API-Key aufbauen und Verbindung testen.
 4. **pro Song** (bis `MAX_PER_RUN` erreicht):
    - bereits angefragte Songs überspringen (State-Datei),

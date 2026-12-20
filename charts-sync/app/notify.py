@@ -70,12 +70,12 @@ def _escape_html_keep_tags(text: str) -> str:
     return text
 
 
-def send(title: str, message: str) -> None:
-    """Send a Pushover message, if configured."""
+def send(title: str, message: str) -> bool:
+    """Send a Pushover message and report whether any device accepted it."""
     if not config.PUSHOVER_ENABLED:
-        return
+        return False
     if not config.PUSHOVER_TOKEN or not config.PUSHOVER_USER:
-        return
+        return False
 
     payload = {
         "token": config.PUSHOVER_TOKEN,
@@ -101,8 +101,9 @@ def send(title: str, message: str) -> None:
 
     if not requested:
         logger.info(t("notify.devices.empty", title=title))
-        return
+        return False
 
+    sent = False
     try:
         with httpx.Client(timeout=15.0) as client:
             # Filter against the account's real device list (prevents Pushover's
@@ -112,7 +113,7 @@ def send(title: str, message: str) -> None:
                 valid = _valid_pushover_devices(client)
                 if valid is None:
                     logger.error(t("notify.devices.validation_failed", title=title))
-                    return
+                    return False
                 if valid is not None:
                     dropped = [d for d in requested if d not in valid]
                     if dropped:
@@ -124,7 +125,7 @@ def send(title: str, message: str) -> None:
                         # device (that would go to all) – rather do not send.
                         logger.error(t("notify.devices.none_valid",
                                        devices=", ".join(dropped), title=title))
-                        return
+                        return False
 
             devices = requested
             for dev in devices:
@@ -133,10 +134,17 @@ def send(title: str, message: str) -> None:
                     data["device"] = dev
                 resp = client.post("https://api.pushover.net/1/messages.json", data=data)
                 target = dev or t("notify.target.all_devices")
-                if resp.status_code == 200:
+                try:
+                    body = resp.json() if resp.status_code == 200 else None
+                except ValueError as e:
+                    logger.error(t("notify.exception", error=e))
+                    continue
+                if isinstance(body, dict) and body.get("status") == 1:
+                    sent = True
                     logger.info(t("notify.sent", title=title, target=target))
                 else:
                     logger.error(t("notify.send_failed",
                                    status=resp.status_code, target=target, error=resp.text))
     except (httpx.HTTPError, ValueError) as e:
         logger.error(t("notify.exception", error=e))
+    return sent

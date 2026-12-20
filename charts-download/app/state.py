@@ -21,6 +21,51 @@ def _key(artist: str, title: str) -> str:
     return f"{normalize(artist)}|{normalize(title)}"
 
 
+def _seed_order(orders: dict, keys) -> None:
+    last = max(orders.values(), default=0)
+    for key in keys:
+        if key not in orders:
+            last += 1
+            orders[key] = last
+
+
+def seed_search_order(state: dict, entries: list[tuple]) -> None:
+    orders = state.setdefault("search_order", {})
+    _seed_order(orders, (_key(artist, title) for _, artist, title, _ in entries))
+
+
+def search_order(state: dict, artist: str, title: str) -> int:
+    return state.get("search_order", {}).get(_key(artist, title), 0)
+
+
+def mark_search(state: dict, artist: str, title: str) -> None:
+    orders = state.setdefault("search_order", {})
+    orders[_key(artist, title)] = max(orders.values(), default=0) + 1
+
+
+def prune_search_order(state: dict, entries: list[tuple]) -> None:
+    orders = state.get("search_order")
+    if orders is not None:
+        active = {_key(artist, title) for _, artist, title, _ in entries}
+        state["search_order"] = {key: value for key, value in orders.items() if key in active}
+
+
+def seed_source_search_order(state: dict, sources: list[str]) -> None:
+    orders = state.setdefault("source_search_order", {})
+    active = set(sources)
+    state["source_search_order"] = {key: value for key, value in orders.items() if key in active}
+    _seed_order(state["source_search_order"], sources)
+
+
+def source_search_order(state: dict, source: str) -> int:
+    return state.get("source_search_order", {}).get(source, 0)
+
+
+def mark_source_search(state: dict, source: str) -> None:
+    orders = state.setdefault("source_search_order", {})
+    orders[source] = max(orders.values(), default=0) + 1
+
+
 def energy_search_order(state: dict, artist: str, title: str) -> int:
     return state.get("energy_search_order", {}).get(_key(artist, title), 0)
 

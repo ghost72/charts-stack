@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="title">charts-dashboard</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v=flow26">
+<link rel="stylesheet" href="/static/style.css?v=flow27">
 </head>
 <body>
 <header>
@@ -509,12 +509,13 @@ function render(d) {
     ["youtube-download-download", "youtube.auto_download"],
   ];
   let ytFreshOk = 0, ytFreshError = false, ytObserved = 0;
-  const ytLines = ytChecks.map(([name, label]) => {
+  const ytResults = ytChecks.map(([name, label]) => {
     const record = ytServices[name];
     const timestamp = record && Date.parse(record.last_run_end);
     if (!record || !Number.isFinite(timestamp) ||
         !["ok", "error", "verification"].includes(record.status)) {
-      return t(label) + ": " + t("youtube.unobserved");
+      return t(label) + ': <span class="yt-outcome muted">' +
+        t("youtube.unobserved") + "</span>";
     }
     ytObserved++;
     const age = Date.now() - timestamp;
@@ -522,10 +523,18 @@ function render(d) {
     if (fresh && record.status === "ok") ytFreshOk++;
     if (fresh && record.status !== "ok") ytFreshError = true;
     const outcome = t("youtube." + record.status);
-    return t(label) + ": " + outcome + " · " +
+    const outcomeClass = !fresh ? "muted" : (record.status === "ok" ? "ok" : "err");
+    return t(label) + ': <span class="yt-outcome ' + outcomeClass + '">' +
+      outcome + "</span> · " +
       t("youtube.last", {ago: ago(record.last_run_end)}) +
       (fresh ? "" : " · " + t("youtube.old"));
   });
+  const ytLines = [
+    '<span class="yt-heading">' + t("youtube.manual") + "</span>",
+    ...ytResults.slice(0, 2),
+    '<span class="yt-heading">' + t("youtube.auto") + "</span>",
+    ...ytResults.slice(2),
+  ];
   const ytClass = ytFreshError ? "err" :
     (ytFreshOk === ytChecks.length ? "ok" : (ytObserved ? "warn" : "muted"));
   helpers.push(tile(ytClass, t("youtube.title"), ytLines));

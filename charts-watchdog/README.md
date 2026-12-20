@@ -109,9 +109,9 @@ Fehler noch als Erholung; ein bestehender Alarm bleibt offen, bis ein Lauf
 erfolgreich endet oder der Dienst `idle` meldet. So fällt z. B. ein
 ausgefallener Chart-Source oder eine kaputte Energy-ICY-Quelle auf, auch wenn
 der Container selbst munter „läuft".
-Meldet ein aktualisierter Energy-Dienst nach erfolgreichem Versand
-`error_notification_owner="charts-energy"`, übernimmt er seine Fehler- und
-Entwarnungsmeldung selbst. Der Watchdog erzeugt dafür keinen zweiten
+Meldet ein aktualisierter Energy- oder Sync-Dienst nach bestätigtem Versand
+`error_notification_owner` mit seinem eigenen Dienstnamen, übernimmt er seine
+Fehler- und Entwarnungsmeldung selbst. Der Watchdog erzeugt dafür keinen zweiten
 Status-Push. Ohne diese Bestätigung bleibt die Statusüberwachung aktiv;
 Container- und externe Verbindungsalarme sind davon unabhängig.
 

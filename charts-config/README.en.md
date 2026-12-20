@@ -69,10 +69,15 @@ directories such as Various Artists, Bravo Hits and Kuschelrock are excluded
 from mapping searches. Missing lists lack album/path metadata, so only entries
 with an explicitly named sampler artist are hidden there. Origin labels are
 indications, not proof; unknown-origin candidates remain selectable.
+For longer queries, a shorter title can match in reverse only at word
+boundaries, so “Más” is not returned merely because of “Christmas”.
 
 Search the library and explicitly confirm a file to map a source artist/title
-globally. Case and whitespace are normalized; other spelling differences need
-separate mappings. Mappings persist and can be changed or removed. Playlist
+globally. Use the square preview button to the left of a search result before
+clicking the result to open the dark confirmation dialog. Cancel and Escape
+leave the mapping unchanged. Enter in a library search field searches that
+song's row. Case and whitespace are normalized; other spelling
+differences need separate mappings. Mappings persist and can be changed or removed. Playlist
 services use the selected file on their next run; download-only sources treat
 it as present. The downloader also checks old missing snapshots. Existing
 transfers are not cancelled, and music files and tags are never changed.

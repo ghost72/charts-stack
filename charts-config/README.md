@@ -79,10 +79,15 @@ Sampler-Ordner wie Various Artists, Bravo Hits und Kuschelrock werden bei der
 Zuordnungssuche ausgeblendet; Fehllisten blenden nur eindeutig so bezeichnete
 Künstler aus, da ihnen Album- und Pfadangaben fehlen. Die Herkunftsangabe ist
 ein Hinweis, kein sicherer Nachweis; unbekannte Treffer bleiben auswählbar.
+Bei längeren Suchanfragen darf ein kürzerer Titel nur an Wortgrenzen
+übereinstimmen; so wird etwa „Más“ nicht wegen „Christmas“ gefunden.
 
 Für einen Eintrag kann eine vorhandene Library-Datei nach Suche und Bestätigung
-global zugeordnet werden. Die Zuordnung gilt für die gleiche Schreibweise von
-Künstler und Titel (Gross-/Kleinschreibung und Leerraum werden vereinheitlicht)
+global zugeordnet werden. Zum Anhören den quadratischen Hörprobenknopf links
+neben dem Treffer verwenden; ein Klick auf den Treffer öffnet den dunklen Bestätigungsdialog.
+Im Library-Suchfeld startet Enter die Suche der jeweiligen Song-Zeile.
+Abbrechen und Escape übernehmen keine Änderung. Die Zuordnung gilt für die
+gleiche Schreibweise von Künstler und Titel (Gross-/Kleinschreibung und Leerraum werden vereinheitlicht)
 über alle Quellen, bleibt gespeichert und kann geändert oder entfernt werden.
 Playlist-Dienste verwenden beim nächsten Lauf die gewählte Datei; die anderen
 Quelldienste behandeln sie als vorhanden. Der Downloader prüft die Zuordnung

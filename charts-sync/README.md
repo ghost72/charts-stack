@@ -821,8 +821,13 @@ bei einer Kollision stoppt der Lauf mit einem protokollierten Fehler.
 Navidrome kann eine umbenannte M3U als neue Playlist importieren.
 Anzeigenamen entsprechen dem gewählten Szenennamen
 ohne festen Prefix. Alle Quellen werden vor der gemeinsamen Szenenausgabe
-gesammelt; fällt ein Feed aus, bleiben die Inhalte der ggf. bereits umbenannten Szenen-M3Us erhalten und die
-Szenen-Downloadliste leer.
+gesammelt. Währenddessen bleibt die letzte Downloadliste lesbar und kann bis
+zur Veröffentlichung noch veraltete Einträge enthalten. Danach wird sie atomar
+ersetzt, auch wenn sie leer ist. Fällt ein Feed aus, bleiben die Inhalte der
+ggf. bereits umbenannten Szenen-M3Us erhalten; unvollständige Szenenbeiträge
+werden aus der neu veröffentlichten Downloadliste ausgelassen. Bei einer
+Python-Ausnahme vor Veröffentlichung wird die alte Liste geleert; eine harte
+Prozessunterbrechung kann die bisherige Liste dagegen zurücklassen.
 
 **Genre-Playlists:** charts-config speichert die Regeln in
 `.charts-artist-selection.json`. Bestehende Einzel-Genre-Regeln mit `genre_id`,
@@ -833,12 +838,19 @@ Nur Quelltitel werden gegen die Library abgeglichen, ohne lokale Genre-Tags
 oder Last.fm-Genre-Schätzungen als Auswahlquelle. Titel werden quellenübergreifend
 dedupliziert. Ist eine Quelle leer, veraltet,
 ungültig oder nicht verfügbar, bleibt die bestehende Playlist vollständig
-erhalten und die Regel liefert keine neuen Downloadaufträge. Die Energy-Quelle
+erhalten und die Regel liefert keine neuen Downloadaufträge. Deezer-Genre-Charts
+und öffentliche Deezer-Playlists werden bei Timeouts höchstens dreimal
+abgerufen, mit einer bzw. zwei Sekunden Wartezeit zwischen den Versuchen.
+Danach wird der Fehler weiterhin gemeldet. Die Energy-Quelle
 benötigt einen passend aktivierten Feed in charts-energy; sie wird nicht
 automatisch eingeschaltet. Bestehende Einzel-Genre- und Szenenregeln bleiben
 unverändert. Config und Sync müssen vor Nutzung neuer Regeln beide aktualisiert
 werden, da sie das gemeinsame Auswahlformat lesen. Für Einrichtung und
 Fehlersuche siehe [Energy Xmas](../charts-energy/README.md#energy-xmas-für-genre-playlists).
+Bestätigt Pushover die Annahme der Sync-Fehlermeldung für mindestens ein
+Gerät, übernimmt Sync auch die Entwarnung; der Watchdog meldet denselben
+Statusfehler nicht zusätzlich. Ohne bestätigte Annahme bleibt der Watchdog
+als Rückfall aktiv. Container- und Verbindungsalarme bleiben unabhängig.
 Deezer kann weniger Titel liefern als das Limit. Vorhandene Kopien werden
 über die bisherigen Matching-/Presence-Helfer erkannt, Dateipfade dedupliziert
 und in Chartreihenfolge als `charts-<name>.m3u` mit

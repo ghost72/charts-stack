@@ -7,11 +7,13 @@ seconds of waiting plus API response times. Once logged in, the search is
 retried once with a new search ID; further errors abort the run as before. No
 empty result or cooldown is invented for an API failure.
 
-When enqueue fails for every eligible Soulseek provider, the song is deferred
-behind songs in the same source without such a failure. If those fail too,
-the songs rotate across runs. Ordering persists across restarts; a successful
-enqueue or removal from the missing lists clears the marker. Energy retains
-its existing rotation. Limits and quality filters are unchanged. This does
+Actually searched songs move to the end of their source's search queue, even
+after an empty search or failed enqueue. New songs join behind the existing
+backlog. Ordering persists across restarts; when `MAX_PER_SOURCE` is enabled,
+sources also rotate across runs if `MAX_PER_RUN` cannot cover them all.
+Cooldowns, limits and quality filters are unchanged. Existing Energy and enqueue
+failure ordering is respected on upgrade; a successful enqueue or removal from
+the missing lists clears the enqueue-failure marker. This does
 not repair peer connections or guarantee a full playlist, and an ambiguous
 enqueue failure still does not trigger the YouTube fallback.
 
@@ -283,12 +285,13 @@ A run (`run_once`):
    `Queued`) are left alone.
 2. **read missing** – parse one or more `missing.txt` (`MISSING_FILES`), sort
    by chart position, consolidate duplicates (the same song in several charts).
-   Within the shared Energy library list, songs never searched or least
-   recently searched are considered first. Search order is stored in the
-   existing download state and survives restarts; dry runs and slskd API
-   errors do not advance it. A search request rejected with HTTP 400 counts as
-   an attempt in live mode. The configured `ENERGY_LIBRARY_MISSING_FILE`
-   identifies this list. Other sources retain their normal ordering.
+   Each source uses its stored search queue; new songs join at the back. The
+   queue is stored in the existing download state and survives restarts; dry
+   runs and slskd API errors do not advance it. A search request rejected with
+   HTTP 400 counts as an attempt in live mode. The previous Energy order is
+   preserved on upgrade; `ENERGY_LIBRARY_MISSING_FILE` identifies this list.
+   A song's primary source drives fairness across multiple labels. Source
+   rotation remains disabled when `MAX_PER_SOURCE=0`.
 3. **connect** – build the slskd client via the API key and test the connection.
 4. **per song** (until `MAX_PER_RUN` is reached):
    - skip already requested songs (state file),

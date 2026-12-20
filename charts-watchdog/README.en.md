@@ -106,8 +106,8 @@ plus an all-clear once the service stably reports `ok` or `idle` again.
 alarm stays open until a run succeeds or the service reports `idle`.
 This surfaces, for example, a failed chart source or a broken Energy ICY feed
 even while the container itself happily keeps "running".
-When an updated Energy service confirms accepted delivery through
-`error_notification_owner="charts-energy"`, it owns its error/recovery pair;
+When an updated Energy or Sync service confirms accepted delivery through
+`error_notification_owner` matching its service name, it owns its error/recovery pair;
 Watchdog does not send a second status push. Without that acknowledgement,
 status monitoring remains active. Container and external connection alerts
 are unaffected.

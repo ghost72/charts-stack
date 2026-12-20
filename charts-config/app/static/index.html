@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="title">charts-config</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v=config56">
+<link rel="stylesheet" href="/static/style.css?v=config58">
 <script src="/static/genre-playlists.js?v=6"></script>
 </head>
 <body>
@@ -154,6 +154,19 @@
       <h3 id="missing-mappings-heading" class="missing-subheading" data-i18n="missing.saved"></h3>
       <div id="missing-mappings" class="missing-scroll" role="region"
            aria-labelledby="missing-mappings-heading" tabindex="0"></div>
+      <dialog id="missing-mapping-dialog" class="te-modal-card"
+              aria-labelledby="missing-mapping-title" aria-describedby="missing-mapping-question">
+        <form method="dialog">
+          <h3 id="missing-mapping-title"></h3>
+          <p id="missing-mapping-question" class="te-modal-q"></p>
+          <div class="te-modal-buttons">
+            <button type="submit" class="te-modal-btn" value="cancel"
+                    data-i18n="artists.cancel"></button>
+            <button type="submit" id="missing-mapping-confirm" class="te-modal-btn primary"
+                    value="confirm"></button>
+          </div>
+        </form>
+      </dialog>
     </div>
     <p id="sound-disabled" class="finder-hint" data-i18n="missing.sound_disabled" role="status" hidden></p>
     <div class="finder-box" id="sound-panel" hidden>
@@ -3488,9 +3501,39 @@ function missingElement(tag, text, parent) {
   return element;
 }
 
+async function requestMissingMapping(song, path, remove) {
+  const dialog = document.getElementById("missing-mapping-dialog");
+  if (dialog.open) return false;
+  const action = t(remove ? "missing.remove" : "missing.assign");
+  dialog.returnValue = "";
+  document.getElementById("missing-mapping-title").textContent =
+    t(remove ? "missing.remove" : "missing.mapping_title");
+  document.getElementById("missing-mapping-question").textContent =
+    t(remove ? "missing.remove_confirm" : "missing.confirm",
+      {song: song.artist + " - " + song.title, path: path || song.path});
+  const confirmButton = document.getElementById("missing-mapping-confirm");
+  confirmButton.textContent = action;
+  confirmButton.classList.toggle("danger", remove);
+  confirmButton.classList.toggle("primary", !remove);
+  const onKeyDown = event => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dialog.close("cancel");
+    }
+  };
+  dialog.addEventListener("keydown", onKeyDown);
+  const closed = new Promise(resolve => dialog.addEventListener("close", () => {
+    dialog.removeEventListener("keydown", onKeyDown);
+    resolve();
+  }, {once: true}));
+  dialog.showModal();
+  dialog.querySelector('button[value="cancel"]').focus();
+  await closed;
+  return dialog.returnValue === "confirm";
+}
+
 async function saveMissingMapping(song, path, remove) {
-  if (!confirm(t(remove ? "missing.remove_confirm" : "missing.confirm",
-                 {song: song.artist + " - " + song.title, path: path || song.path}))) return;
+  if (!await requestMissingMapping(song, path, remove)) return;
   try {
     const body = new URLSearchParams({artist: song.artist, title: song.title,
                                       path: path || "", remove: remove ? "true" : "false"});
@@ -3551,6 +3594,12 @@ function attachMissingSearch(row, song) {
   input.setAttribute("aria-label", t("missing.library_search"));
   const search = missingElement("button", t("missing.search"), row);
   search.type = "button";
+  input.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing) {
+      event.preventDefault();
+      search.click();
+    }
+  });
   const results = missingElement("div", "", row);
   search.addEventListener("click", async () => {
     try {
@@ -3564,13 +3613,15 @@ function attachMissingSearch(row, song) {
       for (const candidate of data.results) {
         const result = missingElement("div", "", results);
         result.className = "missing-candidate";
+        addMissingPlayButton(result, candidate.path, missingData.audio_enabled,
+                             missingAudioMessage, true, true);
         const button = missingElement("button",
           [candidate.artist, candidate.title, candidate.album, candidate.path,
            t(candidate.origin === "stack" ? "missing.origin_stack" : "missing.origin_unknown")]
             .filter(Boolean).join(" · "), result);
         button.type = "button";
+        button.className = "missing-choice";
         button.addEventListener("click", () => saveMissingMapping(song, candidate.path, false));
-        addMissingPlayButton(result, candidate.path);
       }
     } catch (error) {
       results.textContent = error.message || t("missing.error");

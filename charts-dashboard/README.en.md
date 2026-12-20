@@ -13,10 +13,12 @@ Monitoring service of the `charts-*` family, together with
 
 ## Layout
 
-The YouTube tile shows the last real attempts separately for manual metadata and
-downloads and automatic search and processing. Red means a failure within
+The YouTube tile groups the last real attempts under **Manual** (video details
+and download) and **Automatic** (search and processing), with each outcome
+highlighted separately. Red means a failure within
 24 hours, yellow incomplete or older observations, grey no observation; green
-requires four recent successes. Timestamps identify old observations. A
+requires four recent successes. The tile border can therefore be red even when
+some attempts succeeded. Timestamps identify old observations. A
 successful search does not guarantee a match or import, and processing may
 fail because of quality or local storage. No extra YouTube probe or automatic
 verification is performed. Observations require updated Songrequest and

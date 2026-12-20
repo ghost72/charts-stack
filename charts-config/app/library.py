@@ -612,6 +612,17 @@ def _stripped_folded_query(query: str) -> str:
     return _folded_query(q)
 
 
+def _query_word_boundaries(query: str) -> set[int]:
+    text = unicodedata.normalize("NFKD", _strip_title_decoration(query.lower()))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    boundaries = {0}
+    offset = 0
+    for word in re.findall(r"[a-z0-9]+", text):
+        offset += len(word)
+        boundaries.add(offset)
+    return boundaries
+
+
 def _build_records(music_dir: str) -> list[dict]:
     """
     One bounded os.walk over music_dir collecting a record per audio file. NO
@@ -823,12 +834,13 @@ def search(query: str, limit: int = 20, *, exclude_samplers: bool = False) -> li
     #             query must strip the same "(remix)" tail to fold to "diamonds".
     folded = _folded_query(q)
     sfolded = _stripped_folded_query(q)
+    boundaries = _query_word_boundaries(q)
     if not folded:
         return []
     index = build_search_index(config.MUSIC_DIR)
     out: list[dict] = []
     for rec in index:
-        if _matches(rec, folded, sfolded) and (
+        if _matches(rec, folded, sfolded, boundaries) and (
                 not exclude_samplers or not is_sampler_path(rec["path"])):
             out.append(rec)
             if len(out) >= limit:
@@ -843,7 +855,7 @@ def search(query: str, limit: int = 20, *, exclude_samplers: bool = False) -> li
 _REVERSE_MATCH_MIN_KEY = 3
 
 
-def _matches(rec: dict, folded: str, sfolded: str) -> bool:
+def _matches(rec: dict, folded: str, sfolded: str, boundaries: set[int]) -> bool:
     """
     Decide whether a record matches the folded query forms.
 
@@ -852,7 +864,7 @@ def _matches(rec: dict, folded: str, sfolded: str) -> bool:
     - Title axis (symmetric fix): a match when EITHER folded form is a substring
       of the title key (so "Diamonds (remix)" / "diamonds" both fold into
       "diamonds"), OR the title key is a substring of the decoration-stripped
-      query (REVERSE direction - the query carries extra decoration words the
+      query at whole-word boundaries (REVERSE direction - the query carries extra decoration words the
       index already stripped, e.g. bare "diamonds remix" whose stripped fold is
       "diamondsremix" still contains the key "diamonds"). The reverse test needs
       a non-trivial key (>= _REVERSE_MATCH_MIN_KEY) so a short key cannot latch
@@ -869,7 +881,9 @@ def _matches(rec: dict, folded: str, sfolded: str) -> bool:
     if folded in title_key or (sfolded and sfolded in title_key):
         return True
     if (len(title_key) >= _REVERSE_MATCH_MIN_KEY and sfolded
-            and title_key in sfolded):
+            and any(start + len(title_key) in boundaries
+                    and sfolded.startswith(title_key, start)
+                    for start in boundaries)):
         return True
     if folded in artist_key + title_key:
         return True

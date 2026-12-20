@@ -11,11 +11,13 @@ Monitoring-Dienst der `charts-*`-Familie, zusammen mit
 
 ## Aufbau
 
-Die YouTube-Kachel zeigt die letzten tatsächlichen Versuche getrennt nach
-manuellen Videodaten und Downloads sowie automatischer Suche und Verarbeitung.
+Die YouTube-Kachel gruppiert die letzten tatsächlichen Versuche unter
+**Manuell** (Videodaten und Download) und **Automatisch** (Suche und
+Verarbeitung). Der jeweilige Status ist zusätzlich farblich hervorgehoben.
 Rot bedeutet einen Fehler in den letzten 24 Stunden, gelb unvollständige oder
 ältere Beobachtungen, grau keine Beobachtung; grün setzt vier aktuelle Erfolge
-voraus. Zeitstempel und „nicht aktuell“ zeigen das Alter. Ein Sucherfolg
+voraus. Der rote Kachelrand kann daher auch bei einzelnen Erfolgen erscheinen.
+Zeitstempel und „nicht aktuell“ zeigen das Alter. Ein Sucherfolg
 garantiert weder einen passenden Treffer noch einen Import; ein
 Verarbeitungsfehler kann auch an Qualität oder lokalem Speichern liegen.
 Es gibt keinen zusätzlichen YouTube-Testabruf und keine automatische

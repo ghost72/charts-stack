@@ -35,7 +35,7 @@ logging.basicConfig(
 logger = logging.getLogger("charts-download")
 
 
-def _interleave_by_source(entries: list[tuple[int, str, str, list[str]]]
+def _interleave_by_source(entries: list[tuple[int, str, str, list[str]]], st: dict | None = None
                           ) -> list[tuple[int, str, str, list[str]]]:
     """
     Reorders the merged missing list so the sources take turns (round-robin)
@@ -45,8 +45,8 @@ def _interleave_by_source(entries: list[tuple[int, str, str, list[str]]]
     position only, so a long source (e.g. Mundart with 100+ entries) sits in
     front and consumes all MAX_PER_RUN slots, starving the chart songs. By
     interleaving - source A #1, source B #1, source C #1, source A #2, ... -
-    every source gets a fair turn. Combined with MAX_PER_SOURCE (applied in the
-    run loop) this guarantees each source is attempted every run.
+    sources get turns subject to the total and per-source limits. Source order
+    rotates across runs when a state is supplied.
 
     Within a source the original (position-sorted) order is preserved. If
     MAX_PER_SOURCE is 0 (disabled) the original order is returned unchanged.
@@ -66,6 +66,8 @@ def _interleave_by_source(entries: list[tuple[int, str, str, list[str]]]
         buckets[src].append(e)
     if not order:
         return entries
+    if st is not None:
+        order.sort(key=lambda source: state.source_search_order(st, source))
     interleaved: list[tuple[int, str, str, list[str]]] = []
     max_len = max(len(buckets[s]) for s in order)
     for idx in range(max_len):
@@ -83,18 +85,27 @@ def _fairness_source(source: str) -> str:
 def _defer_failed_enqueues(entries: list[tuple[int, str, str, list[str]]],
                            st: dict, energy_source: str
                            ) -> list[tuple[int, str, str, list[str]]]:
+    """Order each source by its search queue, retaining legacy enqueue priorities."""
     buckets: dict[str, list[tuple[int, str, str, list[str]]]] = {}
     for entry in entries:
         source = _fairness_source(entry[3][0])
         buckets.setdefault(source, []).append(entry)
     for source, bucket in buckets.items():
-        if source != energy_source:
-            bucket.sort(key=lambda entry: (
-                bool(state.enqueue_failure_order(st, entry[1], entry[2])),
-                state.enqueue_failure_order(st, entry[1], entry[2]),
-            ))
+        bucket.sort(key=lambda entry: (
+            state.search_order(st, entry[1], entry[2]),
+            source != energy_source and bool(state.enqueue_failure_order(st, entry[1], entry[2])),
+            state.enqueue_failure_order(st, entry[1], entry[2]) if source != energy_source else 0,
+        ))
     ordered = {source: iter(bucket) for source, bucket in buckets.items()}
     return [next(ordered[_fairness_source(entry[3][0])]) for entry in entries]
+
+
+def _record_search(st: dict, artist: str, title: str, source: str, energy_source: str) -> None:
+    state.mark_search(st, artist, title)
+    if source == energy_source:
+        state.mark_energy_search(st, artist, title)
+    if config.MAX_PER_SOURCE > 0:
+        state.mark_source_search(st, _fairness_source(source))
 
 
 def _load_entries() -> list[tuple[int, str, str, list[str]]]:
@@ -128,8 +139,7 @@ def run_once() -> dict:
     if any(missing.source_label(path) == energy_source and os.path.isfile(path)
            for path in config.MISSING_FILES):
         state.prune_energy_search_order(st, energy_entries)
-    # Keep chart positions unchanged; only the shared Energy library queue
-    # rotates by the last actual search, including across container restarts.
+    # Keep chart positions unchanged while rotating by the last actual search.
     energy_entries.sort(key=lambda entry: state.energy_search_order(
         st, entry[1], entry[2]))
     energy_iter = iter(energy_entries)
@@ -137,9 +147,16 @@ def run_once() -> dict:
                for entry in entries]
     if not config.DRY_RUN:
         state.prune_enqueue_failures(st, entries)
+        state.prune_search_order(st, entries)
+        # Preserve existing Energy and enqueue-failure order when upgrading state.
+        seed_entries = _defer_failed_enqueues(entries, st, energy_source)
+        state.seed_search_order(st, seed_entries)
+        if config.MAX_PER_SOURCE > 0:
+            state.seed_source_search_order(
+                st, list(dict.fromkeys(_fairness_source(entry[3][0]) for entry in entries)))
     entries = _defer_failed_enqueues(entries, st, energy_source)
     # Fairness between sources still applies after ordering the Energy queue.
-    entries = _interleave_by_source(entries)
+    entries = _interleave_by_source(entries, st)
 
     # First: release failed downloads from the state so they are searched/loaded
     # again in this run. Failed transfers in slskd are cleaned up in the process.
@@ -224,8 +241,7 @@ def run_once() -> dict:
                              cooldown=config.SEARCH_COOLDOWN_HOURS))
             if not config.DRY_RUN:
                 state.mark_failed(st, artist, title)
-                if source == energy_source:
-                    state.mark_energy_search(st, artist, title)
+                _record_search(st, artist, title, source, energy_source)
             continue
         except slsk.SlskdError as e:
             # Connection/API error (e.g. slskd just restarted). This is NOT a
@@ -237,8 +253,8 @@ def run_once() -> dict:
             break
         # A real search (slskd responded) has run.
         searched += 1
-        if not config.DRY_RUN and source == energy_source:
-            state.mark_energy_search(st, artist, title)
+        if not config.DRY_RUN:
+            _record_search(st, artist, title, source, energy_source)
         if not candidates:
             empty_results += 1
             if config.YOUTUBE_FALLBACK:
