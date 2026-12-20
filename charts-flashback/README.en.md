@@ -7,6 +7,9 @@ present for new observations. Old missing snapshots are not rewritten;
 charts-download checks mappings there too. Invalid targets fall back to normal
 matching.
 
+Library matching distinguishes explicitly bracketed remixes from the original;
+see the [sync README](../charts-sync/README.en.md).
+
 Set `PUSHOVER_DEVICE_FLASHBACK` in the central `.env` to comma-separated account
 device names. Empty means no notification; there is no global fallback.
 Device validation must succeed before delivery.
@@ -117,6 +120,14 @@ When there are songs to download **and** songs already present, an **overview li
 | `DEEZER_CANONICAL_ENABLED` | `1` | Canonical spelling via Deezer on/off. |
 | `DEEZER_MATCH_MIN` | `80` | Minimum similarity (artist and title, 0–100) for a Deezer hit to count as the canonical source. |
 | `PUSHOVER_SOUND` | `falling` | Notification sound for this service (e.g. the `status=error` alert). Valid Pushover sounds: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= silent), `vibrate`. Empty = account default. Overridable via `PUSHOVER_SOUND_FLASHBACK` in `compose.yml`. |
+
+Compose passes `FLASHBACK_INTERVAL_HOURS` as the container variable
+`INTERVAL_HOURS`; this takes precedence if both names are present in the
+container. Direct starts without `INTERVAL_HOURS` continue to support
+`FLASHBACK_INTERVAL_HOURS`. The default is two hours; an invalid integer logs
+a warning and uses the default. The scheduler uses at least one hour. Recreate
+the container after changing the live `.env`; a restart alone does not apply
+changed Compose environment values.
 
 Note: the `DEEZER_*` variables are **not** set in `compose.yml` → the code
 default applies (canonical spelling is **on** by default).

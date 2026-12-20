@@ -23,7 +23,7 @@ from . import config
 from .i18n import t
 from .matching import (
     artist_in_path, has_excluded_keyword, is_compilation, looks_like_dj_edit,
-    match_score, normalize,
+    match_score, normalize, requested_variant_matches,
 )
 
 logger = logging.getLogger(__name__)
@@ -129,7 +129,8 @@ def _run_search(client, query: str) -> str | None:
     return search_id
 
 
-def _rank_candidates(responses: list[dict], query_norm: str, require_artist: str = ""):
+def _rank_candidates(responses: list[dict], query_norm: str, require_artist: str = "",
+                     requested: str = ""):
     """
     Scores all search responses and returns a quality-sorted list of matching
     MP3 candidates (>= MIN_BITRATE).
@@ -163,14 +164,13 @@ def _rank_candidates(responses: list[dict], query_norm: str, require_artist: str
             if bitrate < config.MIN_BITRATE:
                 continue
             filename = f.get("filename", "")
-            # Hard-reject unwanted versions (lyrics, remix, live, acapella, ...)
-            # - we only want original versions.
-            bad = has_excluded_keyword(filename, config.EXCLUDE_KEYWORDS)
+            bad = has_excluded_keyword(filename, config.EXCLUDE_KEYWORDS, requested)
             if bad:
                 logger.debug(t("download.slsk.rejected_keyword", keyword=bad, filename=filename))
                 continue
-            # DJ-pool edit (ends in BPM number)? Discard, we want originals.
-            if looks_like_dj_edit(filename):
+            if not requested_variant_matches(filename, requested, config.EXCLUDE_KEYWORDS):
+                continue
+            if looks_like_dj_edit(filename, requested):
                 logger.debug(t("download.slsk.rejected_dj_edit", filename=filename))
                 continue
             # Title-only fallback: artist MUST be in the path (cover protection).
@@ -182,7 +182,7 @@ def _rank_candidates(responses: list[dict], query_norm: str, require_artist: str
             if score < config.MATCH_THRESHOLD:
                 continue
             # 1 = single/album (preferred), 0 = compilation (lower priority).
-            not_compilation = 0 if is_compilation(filename) else 1
+            not_compilation = 0 if is_compilation(filename, requested) else 1
             # With REJECT_COMPILATIONS: do not even allow a compilation hit as a
             # candidate. The song then stays "missing" until a real
             # single/album version shows up (no sampler tracks in the library).
@@ -251,7 +251,7 @@ def find_candidates(client, artist: str, title: str) -> list[tuple[str, dict, fl
 
     # Stage 1: artist + title
     responses = _search_and_collect(client, query)
-    ranked = _rank_candidates(responses, query_norm)
+    ranked = _rank_candidates(responses, query_norm, requested=query)
     if ranked:
         return ranked
 
@@ -259,9 +259,13 @@ def find_candidates(client, artist: str, title: str) -> list[tuple[str, dict, fl
     title_query = title.strip()
     if normalize(title_query) == query_norm:
         return []  # artist was empty/identical, no extra attempt needed
+    if not any(len(term) > 1 and not term.startswith("-")
+               for term in title_query.split(" ")):
+        logger.warning(t("download.slsk.invalid_title_fallback", title=title_query))
+        return []
     logger.info(t("download.slsk.title_only_fallback", title=title_query))
     responses = _search_and_collect(client, title_query)
-    return _rank_candidates(responses, query_norm, require_artist=artist)
+    return _rank_candidates(responses, query_norm, require_artist=artist, requested=query)
 
 
 def find_download(client, artist: str, title: str):

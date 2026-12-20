@@ -6,6 +6,10 @@ Explizite globale Song-Zuordnungen aus [charts-config](../charts-config)
 haben Vorrang beim Library-Matching und gelangen beim nächsten Sync in die
 Playlist; ungültige Ziele fallen auf das normale Matching zurück.
 
+Ausdrücklich in Klammern benannte Remixe werden beim Library-Abgleich vom
+Original und von anderen Remixen unterschieden. Andere Schreibweisen sind
+nicht zuverlässig abgedeckt.
+
 Hält in Navidrome automatisch eine **Charts-Playlist** mit den aktuellen
 Chart-Hits aktuell – auf Basis deiner **bereits vorhandenen** Musiksammlung.
 Standardmäßig werden dafür die **globalen Top 100** und die **Schweizer Top

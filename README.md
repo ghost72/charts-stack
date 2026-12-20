@@ -42,7 +42,7 @@ any Subsonic client works, on any platform.
 | **charts-hitparade** | Fetches the official Swiss charts (Top 100) weekly, writes `hitparade.m3u` + `missing-hitparade.txt` | Sun 20:00 |
 | **charts-flashback** | Collects the FLASHBACK FM main stream rotation (all decades mixed) and grows the library (downloads, no playlist; year tag for the decade NSPs) | 2 h |
 | **charts-energy** | Uses the Swiss NRJ/energy.ch ICY webradio stream as a source; three per-channel modes (own playlist / feed into a charts-sync theme / grow the library); **disabled by default** | continuous poll (`ENERGY_POLL_SECONDS` ~90 s) + match every ~30 min |
-| **charts-download** | Reads `missing-*.txt`, searches/downloads via slskd, writes the **manifest** | 60 min |
+| **charts-download** | Reads `missing-*.txt`, searches/downloads via slskd (optional quality-gated YouTube fallback), writes the **manifest** | 60 min |
 | **charts-import** | Imports finished downloads into the library (tags, cover, ReplayGain, optional Lidarr unmonitor; keeps Navidrome "date added" stable on retag/upgrade via `PRESERVE_MTIME`, default on) | 30 min |
 | **charts-digest** | Sends a daily Pushover summary of songs newly added to the library (grouped by source) | daily 09:00 |
 | **charts-recommend** | Grows the shared library from the public listening taste of several ListenBrainz users (downloads, no playlist) | 24 h |
@@ -530,6 +530,25 @@ A third web UI sits alongside them:
 Neither the dashboard nor the watchdog accesses the Docker socket directly; both
 go **read-only** through a
 small `charts-docker-proxy` (read requests only, no container start/stop).
+The proxy has `network_mode: none` and no TCP listener. Only proxy, dashboard
+and watchdog mount the `docker-proxy-socket` volume; the clients mount it
+read-only and use `DOCKER_HOST=unix:///run/docker-proxy/docker.sock`.
+The socket has mode `0660` and group `${PGID:-100}`. Both clients retain
+their normal application network for slskd and external checks. Docker inspect
+responses can still contain secrets: the two monitoring clients remain trusted
+Docker API readers. Do not mount this volume into other services.
+Build and test the new proxy image before changing production Compose:
+`docker build --network=none -t charts-docker-proxy:unix-test ./charts-docker-proxy`,
+then `sh tests/check_docker_proxy_socket.sh`. This uses a disposable socket
+volume and two containers with filtered access to the engine, but no application
+data. Do not roll out if it fails. Preserve NAS-specific Compose settings,
+promote the tested image with `docker image tag charts-docker-proxy:unix-test
+charts-docker-proxy:latest`, validate Compose and recreate only
+`charts-docker-proxy`, `charts-watchdog` and
+`charts-dashboard` with `docker compose up -d --no-deps --no-build
+--force-recreate charts-docker-proxy charts-watchdog charts-dashboard`.
+Only the proxy needs a new image; no data migration or host firewall change is
+needed. Dashboard and monitoring briefly restart; Watchdog's alert markers reset.
 Dashboard and watchdog therefore run as an unprivileged user, not as root. The
 run stats come from small JSON files each service writes into
 `state/.charts-status/`.
@@ -625,7 +644,7 @@ praktisch jeder Subsonic-Client auf jeder Plattform.
 | **charts-hitparade** | Holt wöchentlich die offizielle Schweizer Hitparade (Top-100), schreibt `hitparade.m3u` + `missing-hitparade.txt` | So 20:00 |
 | **charts-flashback** | Sammelt die Rotation vom FLASHBACK-FM-Hauptstream (alle Dekaden gemischt) und lässt die Library wachsen (Nachladen, keine Playlist; Jahr-Tag für die Dekaden-NSP) | 2 h |
 | **charts-energy** | Nutzt den Schweizer NRJ-/energy.ch-ICY-Webradio-Stream als Quelle; drei Modi pro Kanal (eigene Playlist / Feed in ein charts-sync-Thema / Library wachsen lassen); **standardmäßig deaktiviert** | Dauer-Poll (`ENERGY_POLL_SECONDS` ~90 s) + Match alle ~30 min |
-| **charts-download** | Liest `missing-*.txt`, sucht/lädt via slskd, schreibt das **Manifest** | 60 min |
+| **charts-download** | Liest `missing-*.txt`, sucht/lädt via slskd (optional qualitätsgeprüfter YouTube-Fallback), schreibt das **Manifest** | 60 min |
 | **charts-import** | Sortiert fertige Downloads in die Library ein (Tags, Cover, ReplayGain, optional Lidarr-Unmonitor; hält Navidromes „date added" bei Retag/Upgrade stabil über `PRESERVE_MTIME`, Default an) | 30 min |
 | **charts-digest** | Schickt täglich eine Pushover-Zusammenfassung der neu in die Library gekommenen Songs (nach Quelle gruppiert) | täglich 09:00 |
 | **charts-recommend** | Lässt die gemeinsame Library aus dem öffentlichen Hörgeschmack mehrerer ListenBrainz-User wachsen (Nachladen, keine Playlist) | 24 h |
@@ -1040,8 +1059,29 @@ Dashboard und Watchdog greifen **nicht** direkt auf den Docker-Socket zu,
 sondern **read-only**
 über einen kleinen `charts-docker-proxy` (nur lesende Abfragen erlaubt, kein
 Container-Start/-Stop). Dashboard und Watchdog laufen dadurch als
-unprivilegierter User, nicht als root. Die Lauf-Statistik stammt aus kleinen
-JSON-Dateien, die jeder Dienst in `state/.charts-status/` schreibt.
+unprivilegierter User, nicht als root. Der Proxy hat `network_mode: none` und
+keinen TCP-Listener. Nur Proxy, Dashboard und Watchdog mounten das Volume
+`docker-proxy-socket`; die Clients read-only und mit
+`DOCKER_HOST=unix:///run/docker-proxy/docker.sock`. Der Socket hat Modus `0660`
+und Gruppe `${PGID:-100}`. Beide Clients behalten ihr normales Anwendungsnetz
+für slskd und externe Prüfungen. Docker-Inspect-Antworten können weiterhin
+Secrets enthalten: Die beiden Monitoring-Clients bleiben vertrauenswürdige
+Docker-API-Leser. Dieses Volume nicht in andere Dienste einbinden.
+Vor Änderung der produktiven Compose-Datei das neue Proxy-Image bauen:
+`docker build --network=none -t charts-docker-proxy:unix-test ./charts-docker-proxy`.
+Danach `sh tests/check_docker_proxy_socket.sh` ausführen. Der Test nutzt ein
+Wegwerf-Socket-Volume und zwei Container mit gefiltertem Engine-Zugriff, ohne
+Anwendungsdaten. Bei Fehler nicht ausrollen. NAS-spezifische Compose-Einstellungen
+erhalten, das getestete Image mit `docker image tag charts-docker-proxy:unix-test
+charts-docker-proxy:latest` übernehmen, Compose prüfen und nur diese drei Dienste
+neu erstellen:
+`docker compose up -d --no-deps --no-build --force-recreate
+charts-docker-proxy charts-watchdog charts-dashboard`.
+Nur der Proxy benötigt ein neues Image; kein Datenumzug oder Eingriff in die
+Host-Firewall. Dashboard und Monitoring starten kurz neu, und die temporären
+Watchdog-Alarmmarker werden zurückgesetzt. Die
+Lauf-Statistik stammt aus kleinen JSON-Dateien, die jeder Dienst in
+`state/.charts-status/` schreibt.
 
 | Dashboard: Live-Verbindungen | charts-config: Quellen-Finder |
 | --- | --- |

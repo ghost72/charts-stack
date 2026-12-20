@@ -1,5 +1,9 @@
 # charts-config
 
+Die Zielkollisionsprüfung unterscheidet ausdrücklich in Klammern benannte
+Remixe vom Original und von anderen Remixen; andere Schreibweisen sind nicht
+zuverlässig abgedeckt.
+
 ## Künstler-Durchmischung
 
 Unter **Künstler & Szenen → Künstler-Durchmischung** kann die Reihenfolge pro
@@ -16,6 +20,46 @@ zusätzlich eine eigene Sortierung verwenden. Details im
 [charts-sync-README](../charts-sync/README.md#playlist-reihenfolge-playlist_order).
 
 ## Fehlende Songs und Zuordnungen
+
+Fehlende Songs und Klangprüfung stehen in separaten Blöcken. Lange Listen und
+gespeicherte Zuordnungen sind unabhängig scrollbar; ihre Bedienelemente bleiben
+im jeweiligen Bereich verfügbar.
+
+Die separat aktivierbare Klangprüfung zeigt hier vorhandene Dateien mit
+Verdacht auf Übersteuerung und Fehler der Prüfung. Die automatische Messung
+ist keine Hörprüfung oder Diagnose. Aktivierung und Grenzen:
+[charts-upgrade](../charts-upgrade/README.md#optionale-klangprüfung).
+Ist `UPGRADE_SOUND_CHECK_ENABLED=0`, wird statt des Klangprüfungsblocks ein
+kurzer Hinweis angezeigt; Ladefehler bleiben sichtbar.
+Einträge lassen sich direkt anhören (MP3, `TAGEDITOR_AUDIO_ENABLED=1`);
+der Schalter ist standardmässig aus und der Sicherheitshinweis zum Audio-Endpunkt
+im Abschnitt Tag-Editor gilt auch hier. Eingebettete Cover werden für sichtbare
+Einträge aus der vorhandenen Datei geladen. Fehlt ein Cover oder überschreitet
+es die Vorschaugrenze, erscheint ein Platzhalter. Es erfolgt kein Cover-Download
+aus dem Internet.
+Die Auswahl **Anzeigen** enthält Verdachtsfälle und Fehler sowie Ansichten für
+bearbeitete und ausstehende Dateien, Fehler, fehlende und mehrdeutige
+Zuordnungen. Bearbeitet umfasst auch Fehler und bestätigte Verdachtsfälle;
+ein älterer Fehler kann gleichzeitig auf eine erneute Prüfung warten.
+Fehlende und mehrdeutige Zuordnungen zählen Titel, nicht Dateien; bei
+mehrdeutigen Titeln werden die passenden Dateipfade angezeigt.
+Für die drei Ansichten Ausstehend, Ohne Zuordnung und Mehrdeutig werden die
+Details erst ab dem nächsten Prüflauf mit der aktualisierten Upgrade-Version
+gespeichert. Bis dahin zeigt Config einen Hinweis an.
+Ein Verdacht kann mit **Als unproblematisch bestätigen** ausgeblendet werden.
+Die Liste gruppiert vorhandene Verdachtsfälle nach ihrem gespeicherten
+FFmpeg-Spitzenzählwert: 100–999, 1'000–9'999 und ab 10'000. Grössere Werte
+stehen zuerst. Die Grenzen sind eine vorläufige Einteilung des Zählwerts,
+keine validierte Wahrscheinlichkeit oder Schwere eines Hörproblems. Länge,
+Kanäle und FFmpeg-Version können den Wert beeinflussen; der Zählwert ist keine
+exakte Zahl nachgewiesener abgeschnittener Samples. Einträge ohne Zählwert und
+Prüfungsfehler bleiben sichtbar, sind aber nicht eingestuft.
+Die Bestätigung gilt für den Pfad und den geprüften Dateistand (Änderungszeit
+und Grösse). Ändert sich einer dieser Werte, wird erneut geprüft und ein
+erneuter Verdacht wieder angezeigt. Bei identischen Werten kann eine
+Dateiänderung unbemerkt bleiben. Prüfungsfehler können nicht bestätigt werden.
+Bestätigungen liegen in `state/.charts-status/sound-check-confirmed.json` und
+gehören zur State-Sicherung; Musikdateien und Prüfbericht werden nicht geändert.
 
 Der Tab **Fehlende Songs** zeigt Fehllisten als Momentaufnahmen mit Quelle und
 Dateizeit. Konfigurierte, hier nicht erreichbare Listen werden gemeldet.
@@ -60,12 +104,20 @@ Künstler, Szenen und Genre-Playlists; der Tag-Editor ändert ausgewählte Musik
 Alle Eingabefelder, einschließlich Toolbar-Filtern und Auswahllisten, verwenden
 das dunkle Theme mit sichtbarem Tastaturfokus. Hauptaktionen sind blau,
 Abbrechen/Neu laden neutral, Entfernen rot und Aktivieren/Wiederherstellen grün.
-Tab- und Abschnittstitel sind Config-weit hellblau hervorgehoben.
+Tab-, Abschnitts- und wichtige Listentitel sind Config-weit hellblau
+hervorgehoben; Blöcke haben einen feinen Rahmen, Listen sind farblich abgesetzt. Lange
+Ergebnislisten und `.env`-Gruppen sind unabhängig scrollbar und per Tastatur
+erreichbar. Aktionen und Warnfarben bleiben unverändert.
 Im `.env`-Editor folgen auf die erforderlichen Einstellungen zuerst Benutzer /
 Berechtigungen, slskd und Sprache. Danach sind Oberflächen, Quellen, Download /
 Import und Benachrichtigungen thematisch gruppiert. Die Anzeigereihenfolge
 ändert weder die Vorlage noch gespeicherte Werte.
 `TZ` wird zusätzlich als Zeitzone bezeichnet; der Variablenname bleibt gleich.
+Unter „Feinabstimmung“ kann `REJECT_KEYWORDS` als kommagetrennte Liste
+bearbeitet werden. Die angezeigte Standardliste ist nur ein Platzhalter:
+Leer oder nicht gesetzt verwendet den Standard, eine eigene Liste ersetzt ihn
+vollständig, `off`/`none` deaktiviert nur die Keyword-Prüfung. Danach
+`charts-import` neu erstellen; bestehende Quarantäne-Dateien bleiben dort.
 Für Sprache, Schalter, Playlist-Reihenfolge, Recommend-Zeitraum und
 Hitparade-/Digest-Zeitwerte gibt es vorgegebene Auswahllisten. Unzulässige neue
 Werte werden auch serverseitig ohne Dateiänderung oder Backup abgelehnt.

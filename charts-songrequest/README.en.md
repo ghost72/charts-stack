@@ -2,6 +2,14 @@
 
 # charts-songrequest
 
+Invalid title-only queries such as "1 + 1" are skipped with a warning:
+Soulseek requires a non-excluded term with at least two characters.
+The full artist/title search is preserved.
+
+Search heuristics distinguish "Best Of You" from the `best of` compilation
+hint. Folders such as "Bravo The Hits", "Club Hits" and "CURRENT_HITS" remain
+excluded when `REJECT_COMPILATIONS` is enabled.
+
 Small **web UI** for manually requesting individual songs: enter artist + title
 → the song is searched in slskd, the best **MP3 ≥ 256 kbps** is downloaded and
 automatically filed into the library. No file moving, no terminal – ideal also
@@ -9,7 +17,16 @@ while on the go (behind the reverse proxy).
 
 Inputs and the native file picker use the dark theme with visible keyboard
 focus. The file-selection button matches the existing purple accent.
-Request, upload and YouTube workflows are unchanged.
+Request and upload workflows are unchanged.
+
+When YouTube requires bot verification during metadata retrieval or download,
+the YouTube form explains that instead of presenting a generic error. The
+service cannot show or automatically solve the challenge. The latest actual
+metadata and download outcomes are recorded separately for the dashboard;
+they contain no video URLs or account data.
+
+The library check distinguishes explicitly bracketed remixes from the original
+and other remixes; other spellings are not reliably covered.
 
 Fourth service of the `charts-*` family alongside
 [`charts-sync`](../charts-sync), [`charts-download`](../charts-download) and
@@ -28,8 +45,8 @@ are not deleted; the request reports an error.
 Web UI (artist + title)
       │
       ▼
-charts-songrequest ─► searches via slskd (same filters as charts-download:
-      │                MP3 ≥ 256, no remixes/live/compilations)
+charts-songrequest ─► searches via slskd (MP3 ≥ 256, no unrequested
+      │                variants; configurable compilation filter)
       │             ─► enqueues the best match as a download
       │             ─► writes a manifest entry (source="manuell")
       ▼
@@ -178,7 +195,7 @@ from the `charts-stack` folder.
 | `MIN_BITRATE`       | `256` | minimum MP3 bitrate. |
 | `MATCH_THRESHOLD`   | `80` | similarity 0-100 between "Artist Title" and filename. |
 | `REQUIRE_FREE_SLOT` | `1` | only providers with a free upload slot. |
-| `EXCLUDE_KEYWORDS`  | *(default list)* | only original versions (no remixes/live/lyrics …). `off`/`none` = off. |
+| `EXCLUDE_KEYWORDS`  | *(default list)* | reject additional unrequested variants; explicitly requested title words remain allowed. `off`/`none` = off. |
 | `REJECT_COMPILATIONS`| `1` | reject samplers/compilations (prefer a real single/album version). |
 | `MANIFEST_FILE`     | `/charts/.charts-manifest.json` | **Must be the same file as for charts-import/-download.** |
 | `DOWNLOADS_DIR`     | `/downloads` in Compose | Destination for manual uploads, separate from shared state. |
@@ -212,6 +229,6 @@ from the `charts-stack` folder.
 - slskd allows **no** custom download target directory per download (open
   upstream feature request). That is why this route goes via the manifest
   instead of a separate folder.
-- If slskd finds no matching version (MP3 ≥ bitrate, no remix/sampler), the UI
+- If slskd finds no matching version (MP3 ≥ bitrate, subject to filters), the UI
   reports "no match" – then check the spelling or try again later.
 - Result quality depends on the Soulseek network (as with charts-download).

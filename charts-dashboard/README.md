@@ -11,6 +11,17 @@ Monitoring-Dienst der `charts-*`-Familie, zusammen mit
 
 ## Aufbau
 
+Die YouTube-Kachel zeigt die letzten tatsächlichen Versuche getrennt nach
+manuellen Videodaten und Downloads sowie automatischer Suche und Verarbeitung.
+Rot bedeutet einen Fehler in den letzten 24 Stunden, gelb unvollständige oder
+ältere Beobachtungen, grau keine Beobachtung; grün setzt vier aktuelle Erfolge
+voraus. Zeitstempel und „nicht aktuell“ zeigen das Alter. Ein Sucherfolg
+garantiert weder einen passenden Treffer noch einen Import; ein
+Verarbeitungsfehler kann auch an Qualität oder lokalem Speichern liegen.
+Es gibt keinen zusätzlichen YouTube-Testabruf und keine automatische
+Bestätigung. Bis zur Aktualisierung von Songrequest und Download fehlen deren
+Beobachtungen.
+
 Kacheln bleiben auch grau und aufgeklappt vollständig deckend. Eingaben und
 Login verwenden das dunkle Theme mit sichtbarem Tastaturfokus.
 
@@ -208,8 +219,14 @@ kein WebSocket nötig) und **HTTPS** verwenden – das Login nutzt ein Session-C
 - Läuft als **unprivilegierter User** (youruser, `PUID:PGID`), **nicht** als root.
 - **Kein** direkter Docker-Socket-Zugriff: Container-Zustände werden ausschließlich
   **read-only** über den `charts-docker-proxy` abgefragt
-  (`DOCKER_HOST=tcp://charts-docker-proxy:2375`). Der Proxy lässt nur lesende
+  (`DOCKER_HOST=unix:///run/docker-proxy/docker.sock`). Der Proxy lässt nur lesende
   Abfragen durch – Container starten/stoppen/exec ist blockiert.
+- Der Proxy hat kein Netzwerk und keinen TCP-Listener. Nur Proxy, Dashboard und
+  Watchdog teilen das Socket-Volume; die Clients mounten es read-only. Der Socket
+  hat Modus `0660` und Gruppe `PGID` (Standard 100). Das Dashboard behält sein
+  Anwendungsnetz. Inspect-Antworten können Secrets enthalten; Dashboard und
+  Watchdog bleiben vertrauenswürdige API-Clients. Vor Umstellung das neue
+  Proxy-Image bauen und testen, dann alle drei Dienste gezielt neu erstellen.
 - Mountet Charts/Music **read-only**.
 
 ## Sprache & Spenden

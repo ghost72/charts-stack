@@ -169,6 +169,19 @@ def _title_key(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", t)
 
 
+def _remix_key(title: str) -> tuple[str, ...]:
+    """Identify explicitly bracketed remixes without changing title folding."""
+    groups = re.findall(r"\(([^()]*)\)|\[([^\[\]]*)\]", title or "")
+    keys = []
+    for paren, bracket in groups:
+        body = paren or bracket
+        if re.search(r"\bremix\b", body, re.IGNORECASE):
+            body = unicodedata.normalize("NFKD", body.casefold())
+            body = "".join(c for c in body if not unicodedata.combining(c))
+            keys.append(re.sub(r"[^a-z0-9]+", "", body))
+    return tuple(keys)
+
+
 def _artist_key(artist: str) -> str:
     """Normalized artist key for matching (behaviourally identical to the
     charts-songrequest / presence.py copies).
@@ -475,6 +488,7 @@ def _target_collision(target: str, title: str) -> str | None:
     if not os.path.isdir(album_dir):
         return None
     want = _title_key(title)
+    remix = _remix_key(title)
     if not want:
         return None
     target_base = os.path.basename(target)
@@ -485,7 +499,8 @@ def _target_collision(target: str, title: str) -> str | None:
             ext = os.path.splitext(name)[1].lower()
             if ext not in AUDIO_EXTENSIONS:
                 continue
-            if _title_key(_extract_title_from_filename(name)) == want:
+            candidate = _extract_title_from_filename(name)
+            if _remix_key(candidate) == remix and _title_key(candidate) == want:
                 return "target_exists"
     except OSError:
         return "target_exists"

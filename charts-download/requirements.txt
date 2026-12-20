@@ -1,2 +1,5 @@
 httpx==0.28.1
 slskd-api==0.2.4
+yt-dlp==2026.10.21
+mutagen==1.47.0
+numpy==2.1.3

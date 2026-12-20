@@ -32,7 +32,7 @@ import os
 import time
 from datetime import datetime
 
-from . import (config, library, manifest, notify, notify_budget, quality, slsk,
+from . import (config, library, manifest, notify, notify_budget, quality, slsk, sound_check,
                state, status)
 from .i18n import t
 
@@ -52,6 +52,14 @@ _BLOCK_TTL_DAYS = 30
 def run_once() -> dict:
     """Runs an upgrade pass. Returns: counters for the dashboard."""
     logger.info(t("upgrade.run.start", dry_run="1" if config.DRY_RUN else "0"))
+
+    sound_errors = 0
+    if config.SOUND_CHECK_ENABLED:
+        try:
+            sound_check.run()
+        except (OSError, ValueError) as exc:
+            logger.error("Sound check unavailable: %s", exc)
+            sound_errors = 1
 
     if not quality.available():
         logger.warning(t("upgrade.run.ffmpeg_unavailable"))
@@ -77,7 +85,7 @@ def run_once() -> dict:
     if not bad_songs:
         logger.info(t("upgrade.run.no_bad_songs"))
         _notify_summary([], [], scanned, skipped_comp)
-        return {"scanned": scanned, "bad": 0, "upgraded": 0,
+        return {"scanned": scanned, "bad": 0, "upgraded": 0, "sound_errors": sound_errors,
                 "scan_seen": scan_seen, "scan_total": scan_total}
 
     # 2./3. Search for a replacement (+ optionally load/check/replace).
@@ -160,6 +168,7 @@ def run_once() -> dict:
         "bad": len(bad_songs),
         "planned": len(planned),
         "upgraded": len(upgraded),
+        "sound_errors": sound_errors,
         "scan_seen": scan_seen,
         "scan_total": scan_total,
     }

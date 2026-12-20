@@ -89,7 +89,7 @@ def _album_is_compilation(album_dir: str, audio_files: list[str]) -> bool:
       - the artists in the folder spread widely (many different artist tags =
         sampler). A regular album is predominantly the same artist.
     """
-    if is_compilation(album_dir):
+    if is_compilation(album_dir, is_directory=True):
         return True
 
     # Measure artist spread via the tags.

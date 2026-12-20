@@ -7,9 +7,9 @@ them against the library and feeds the missing ones into the existing
 charts-download -> charts-import -> Navidrome pipeline.
 
 Two decoupled cadences:
-  - POLL (ENERGY_POLL_SECONDS, ~90 s): per enabled channel read one ICY block
-    and accumulate into the state buffer. ICY misses are transient (WARN,
-    continue) and never set the service to error.
+  - POLL (ENERGY_POLL_SECONDS, ~90 s): per enabled channel read an ICY block
+    and accumulate into the state buffer. An empty title triggers a bounded
+    background read without delaying the other channels.
   - MATCH (ENERGY_MATCH_INTERVAL_MINUTES, ~30 min): one library index build,
     then per channel either write an OWN playlist + missing file, or (FEED mode)
     write the per-theme handoff file charts-sync consumes.
@@ -27,9 +27,11 @@ polling/matching/output and writes status "idle" (gray tile, not an error).
 """
 
 import logging
+import math
 import os
+import tempfile
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Executor, Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
 
@@ -44,9 +46,11 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
 )
 logger = logging.getLogger("charts-energy")
+_last_status_sent = 0.0
+_STATUS_NOTIFY_INTERVAL = 24 * 60 * 60
 
 
-def poll_once() -> int:
+def poll_once(fallbacks: "_EmptyTitleReaders | None" = None) -> int:
     """
     One poll pass over all active channels: read the current ICY track per
     channel and accumulate it into the state buffer.
@@ -62,7 +66,10 @@ def poll_once() -> int:
     new_count = 0
     for channel in channels:
         try:
-            track = icy.read_now_playing(channel.slug)
+            if fallbacks is None:
+                track = icy.read_now_playing(channel.slug)
+            else:
+                track = fallbacks.read(channel.slug)
         except icy.IcyReadError as e:
             # Transient per-channel miss (between songs / briefly unreachable).
             logger.warning(t("energy.icy.read_failed", slug=channel.slug, error=e))
@@ -80,6 +87,28 @@ def poll_once() -> int:
         raise
     _feed_results(st)
     return new_count
+
+
+class _EmptyTitleReaders:
+    """Keep long reads separate from the polling and matching threads."""
+
+    def __init__(self, executor: Executor):
+        self.executor = executor
+        self.pending: dict[str, Future[icy.IcyTrack | None]] = {}
+
+    def read(self, slug: str) -> icy.IcyTrack | None:
+        future = self.pending.get(slug)
+        if future is not None:
+            if not future.done():
+                return None
+            del self.pending[slug]
+            return future.result()
+
+        def start_reader() -> None:
+            self.pending[slug] = self.executor.submit(
+                icy.read_now_playing, slug, wait_empty_seconds=300)
+
+        return icy.read_now_playing(slug, on_empty=start_reader)
 
 
 def _feed_results(st: dict, publish: bool = True) -> list[dict]:
@@ -312,7 +341,7 @@ def run_match(publish_feeds: bool = True) -> dict:
             "present": library_present,
         }
 
-    _notify(results, feed_results, library_results, channel_results)
+    _notify_daily(results, feed_results, library_results, channel_results)
 
     logger.info(t("energy.run.done"))
     return {
@@ -344,13 +373,51 @@ def _overview(parts: list[str], compact: list[str]) -> str:
     return notify_budget.hard_cut(text, notify_budget.OVERVIEW_MAX)
 
 
+def _notify_daily(results: list[dict], feed_results: list[dict] | None,
+                  library_results: dict | None, channel_results: list[dict]) -> None:
+    global _last_status_sent
+    if not results and not feed_results and not library_results:
+        return
+    path = os.path.join(config.CHARTS_DIR, ".charts-energy-notify-time")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            previous = float(fh.read().strip())
+        if not math.isfinite(previous) or previous <= 0:
+            raise ValueError("invalid timestamp")
+    except FileNotFoundError:
+        previous = 0.0
+    except (OSError, ValueError, UnicodeError) as error:
+        logger.error(t("energy.notify.daily_state_read_failed", path=path, error=error))
+        return
+    if time.time() - max(previous, _last_status_sent) < _STATUS_NOTIFY_INTERVAL:
+        return
+    if not _notify(results, feed_results, library_results, channel_results):
+        return
+    _last_status_sent = time.time()
+    tmp = ""
+    try:
+        os.makedirs(config.CHARTS_DIR, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=config.CHARTS_DIR, prefix=".charts-energy-notify-", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(str(_last_status_sent))
+        os.replace(tmp, path)
+    except OSError as error:
+        logger.error(t("energy.notify.daily_state_write_failed", path=path, error=error))
+        if tmp and os.path.exists(tmp):
+            try:
+                os.unlink(tmp)
+            except OSError as cleanup_error:
+                logger.warning(t("energy.notify.daily_state_write_failed",
+                                 path=tmp, error=cleanup_error))
+
+
 def _notify(results: list[dict], feed_results: list[dict] | None = None,
             library_results: dict | None = None,
-            channel_results: list[dict] | None = None) -> None:
+            channel_results: list[dict] | None = None) -> bool:
     """Pushover message with the OWN match results + FEED summary + LIBRARY."""
     feed_results = feed_results or []
     if not results and not feed_results and not library_results:
-        return
+        return False
     lib = library_results or {}
     push_title = t("energy.notify.title", service="charts-energy")
     to_load = lib.get("to_load") or []
@@ -431,7 +498,7 @@ def _notify(results: list[dict], feed_results: list[dict] | None = None,
 
     message = notify_budget.fit_message(
         head, blocks, [], more=lambda n: t("notify.more", count=n))
-    notify.send(push_title, message)
+    return notify.send(push_title, message)
 
 
 def _next_match_dt(now: datetime) -> datetime:
@@ -489,7 +556,7 @@ def _last_run_end_prev() -> datetime:
     return datetime.min.replace(tzinfo=timezone.utc)
 
 
-def _alert_structural(message: str, was_error_before: bool) -> None:
+def _alert_structural(message: str, was_error_before: bool) -> bool:
     """
     Pushover alarm on a structural break - only on state change, when
     NOTIFY_ONLY_ON_CHANGE is set, so the persisting outage does not re-alarm on
@@ -498,8 +565,15 @@ def _alert_structural(message: str, was_error_before: bool) -> None:
     """
     if config.NOTIFY_ONLY_ON_CHANGE and was_error_before:
         logger.info(t("energy.alert.still_failing"))
-        return
-    notify.send(t("energy.alert.structural_title"), message)
+        return True
+    paragraphs = message.split("\n\n")
+    footer = t("energy.alert.structural_body", message="").strip()
+    body = notify_budget.fit_message(
+        [notify_budget.hard_cut(paragraphs[0], notify_budget.OVERVIEW_MAX)],
+        [notify_budget.Block(entries=[
+            notify_budget.Entry([""] + paragraph.splitlines()) for paragraph in paragraphs[1:]])],
+        ["", footer], more=lambda n: t("notify.more", count=n))
+    return notify.send(t("energy.alert.structural_title"), body)
 
 
 def _update_channel_health(health_map: dict, last_run_end_prev: datetime,
@@ -526,6 +600,12 @@ def _update_channel_health(health_map: dict, last_run_end_prev: datetime,
             newest = state._parse(tracks[0].get("first_seen", ""))
         per_channel_produced[channel.slug] = health.produced_now(
             newest, last_run_end_prev)
+        records = health_map.setdefault("channels", {})
+        rec = records.get(channel.slug)
+        if not isinstance(rec, dict):
+            rec = {}
+            records[channel.slug] = rec
+        rec["last_new_spin"] = newest.isoformat() if newest is not None else ""
 
     # Reset dead_runs for channels absent from the active set (frozen while
     # disabled); keep ever_produced as a historical fact.
@@ -547,17 +627,29 @@ def _structural_reason_msg(reasons: list[str], health_map: dict) -> str:
     """Build the readable status/alarm reason line from the verdict kinds."""
     channels_map = health_map.get("channels", {})
     parts: list[str] = []
+    def label(slug: str) -> str:
+        channel = next((c for c in config.CHANNELS if c.slug == slug), None)
+        name = _channel_title(channel) if channel else next(
+            (name for name, known, _ in discover.CONFIRMED_CHANNELS if known == slug), slug)
+        name = f"{name} ({slug})" if name != slug else slug
+        rec = channels_map.get(slug, {})
+        newest = state._parse(rec.get("last_new_spin", "")) if isinstance(rec, dict) else None
+        last_seen = t("energy.alert.last_observed",
+                      date=newest.astimezone().strftime("%d.%m.%Y %H:%M %Z")) if newest else ""
+        return "\n".join(part for part in (f"🎧 {name}", last_seen) if part)
+
     if "canary" in reasons:
         parts.append(t("energy.alert.structural_canary",
-                       runs=config.ENERGY_CANARY_DEAD_RUNS_THRESHOLD))
+                       runs=config.ENERGY_CANARY_DEAD_RUNS_THRESHOLD,
+                       slugs="\n\n".join(label(c.slug) for c in config.active_channels())))
     if "channels" in reasons:
         dead = [slug for slug, rec in channels_map.items()
                 if isinstance(rec, dict)
                 and rec.get("dead_runs", 0) >= config.ENERGY_DEAD_RUNS_THRESHOLD]
         parts.append(t("energy.alert.structural_channels",
                        count=len(dead), runs=config.ENERGY_DEAD_RUNS_THRESHOLD,
-                       slugs=", ".join(sorted(dead))))
-    return " ".join(parts)
+                       slugs="\n\n".join(label(slug) for slug in sorted(dead))))
+    return "\n\n".join(parts)
 
 
 def _guarded_run(publish_feeds: bool = True) -> None:
@@ -573,6 +665,7 @@ def _guarded_run(publish_feeds: bool = True) -> None:
 
     # Read prev status + previous run end BEFORE start() flips status to running.
     prev_status = _prev_status()
+    owned_error = status._read().get("error_notification_owner") == "charts-energy"
     last_run_end_prev = _last_run_end_prev()
     status.start()
     try:
@@ -598,23 +691,25 @@ def _guarded_run(publish_feeds: bool = True) -> None:
 
         if reasons:
             reason = _structural_reason_msg(reasons, health_map)
+            delivered = _alert_structural(reason, prev_status == "error" and owned_error)
             status.finish("error",
                           t("energy.status.structural_error", reason=reason),
-                          counters, next_run)
-            _alert_structural(reason, prev_status == "error")
+                          counters, next_run,
+                          error_notification_owner="charts-energy" if delivered else "")
             return
 
         parts = [f"{v} {t(_COUNTER_LABEL_KEYS[k])}"
                  for k, v in counters.items() if k in _COUNTER_LABEL_KEYS and v]
         msg = ", ".join(parts) if parts else t("energy.status.nothing_to_do")
         status.finish("ok", msg, counters, next_run)
-        if prev_status == "error":
+        if prev_status == "error" and owned_error:
             notify.send(t("energy.notify.title", service="charts-energy"),
                         t("energy.notify.structural_recovered"))
     except Exception as e:
         logger.exception(t("energy.run.error", error=e))
-        status.finish("error", str(e), {}, next_run)
-        _alert_structural(str(e), prev_status == "error")
+        delivered = _alert_structural(str(e), prev_status == "error" and owned_error)
+        status.finish("error", str(e), {}, next_run,
+                      error_notification_owner="charts-energy" if delivered else "")
 
 
 def run_liveness() -> None:
@@ -724,10 +819,13 @@ def main() -> None:
 
     # Poll owns state/feeds. One worker serializes matching, health and status
     # writes; no backlog is submitted while it is busy.
-    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="energy-match") as executor:
+    with ThreadPoolExecutor(max_workers=1, thread_name_prefix="energy-match") as executor, \
+            ThreadPoolExecutor(max_workers=max(1, len(config.active_channels())),
+                               thread_name_prefix="energy-empty-title") as read_executor:
+        fallbacks = _EmptyTitleReaders(read_executor)
         pending: Future[None] | None = None
         if config.ENERGY_ENABLED and config.RUN_ON_START:
-            poll_once()
+            poll_once(fallbacks)
             pending = executor.submit(_guarded_run, False)
         elif config.RUN_ON_START:
             _guarded_run()
@@ -739,7 +837,7 @@ def main() -> None:
                 _guarded_run()
                 continue
 
-            poll_once()
+            poll_once(fallbacks)
             if pending is not None:
                 if not pending.done():
                     continue

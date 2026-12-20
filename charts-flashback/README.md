@@ -7,6 +7,9 @@ bei neuen Beobachtungen als vorhanden. Ältere Fehllisten werden nicht
 nachträglich umgeschrieben; charts-download berücksichtigt die Zuordnung auch
 dort. Ungültige Ziele fallen auf normales Matching zurück.
 
+Der Library-Abgleich unterscheidet in Klammern benannte Remixe vom Original;
+Einzelheiten stehen im [Sync-README](../charts-sync/README.md).
+
 `PUSHOVER_DEVICE_FLASHBACK` in der zentralen `.env` enthält die Zielgeräte,
 kommagetrennt. Leer = keine Nachricht, ohne globalen Rückfall.
 Gerätevalidierung muss vor dem Versand erfolgreich sein.
@@ -118,6 +121,15 @@ Gibt es Songs zum Nachladen **und** schon vorhandene, folgt auf die Kopfzeile ei
 | `DEEZER_CANONICAL_ENABLED` | `1` | Kanonische Schreibweise via Deezer an/aus. |
 | `DEEZER_MATCH_MIN` | `80` | Mindest-Ähnlichkeit (Artist und Titel, 0–100), damit ein Deezer-Treffer als kanonische Quelle gilt. |
 | `PUSHOVER_SOUND` | `falling` | Benachrichtigungston für diesen Dienst (z.B. der `status=error`-Alarm). Gültige Pushover-Töne: `pushover, magic, cosmic, intermission, bike, bugle, cashregister, classical, falling, gamelan, incoming, mechanical, pianobar, siren, spacealarm, tugboat, alien, climb, persistent, echo, updown, none` (= still), `vibrate`. Leer = Account-Default. Über `PUSHOVER_SOUND_FLASHBACK` in der `compose.yml` überschreibbar. |
+
+Compose übergibt `FLASHBACK_INTERVAL_HOURS` als Container-Variable
+`INTERVAL_HOURS`; diese hat Vorrang, falls beide Namen im Container vorhanden
+sind. Bei direktem Start ohne `INTERVAL_HOURS` bleibt
+`FLASHBACK_INTERVAL_HOURS` unterstützt. Standard sind zwei Stunden; eine
+ungültige Ganzzahl erzeugt eine Warnung und verwendet den Standard. Der
+Scheduler verwendet mindestens eine Stunde. Nach einer Änderung in der
+Live-`.env` den Container neu erstellen; ein Neustart allein übernimmt keine
+geänderten Compose-Umgebungswerte.
 
 Hinweis: Die `DEEZER_*`-Variablen sind in der `compose.yml` **nicht** gesetzt →
 es greift der Code-Default (kanonische Schreibweise standardmäßig **an**).

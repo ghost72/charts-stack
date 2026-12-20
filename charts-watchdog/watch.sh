@@ -1,7 +1,7 @@
 #!/bin/sh
 # charts-watchdog - monitors ALL containers of the charts-stack and reports via
 # Pushover when one switches into a bad state (and when it recovers again).
-# Pure shell script, no build.
+# Shell script running in an image with curl for verified HTTPS.
 #
 # What is reported (per container):
 #   - unhealthy      : healthcheck fires (currently only slskd has one; future
@@ -219,19 +219,13 @@ enc() {
   done
 }
 
-# Sends exactly ONE Pushover request with the finished POST body ($1) and logs
-# with title ($2)/text ($3) as before, incl. cert fallback.
+# Sends exactly ONE Pushover request with the finished POST body ($1).
 _post() {
   _data="$1"
   _url="https://api.pushover.net/1/messages.json"
-  # First normally (with certificate verification). If the minimal image
-  # (Alpine/BusyBox) has no CA bundle, HTTPS fails - then retry as a fallback
-  # without certificate verification (the Pushover certificate is valid; the
-  # fallback only covers the missing CA bundle, the data is uncritical).
-  if wget -q -O /dev/null --post-data "$_data" "$_url" 2>/dev/null; then
+  if curl -q -fsS --location --max-time 8 --proto '=https' --proto-redir '=https' \
+    --output /dev/null --data "$_data" "$_url" 2>/dev/null; then
     log "$(t watchdog.pushover.sent "$2" "$3")"
-  elif wget -q -O /dev/null --no-check-certificate --post-data "$_data" "$_url" 2>/dev/null; then
-    log "$(t watchdog.pushover.sent_nocert "$2" "$3")"
   else
     log "$(t watchdog.pushover.failed "$2")"
   fi
@@ -262,10 +256,12 @@ _valid_pushover_devices() {
   fi
   # Fetch fresh (same call form as the credential check at the loop end).
   _vf="/tmp/wd/.pov-dev.hdr.$$"
-  _out="$(wget -q -S -O - --timeout=8 \
-    --post-data "token=${PUSHOVER_TOKEN}&user=${PUSHOVER_USER}" \
-    "https://api.pushover.net/1/users/validate.json" 2>"$_vf" || true)"
-  _code="$(awk 'tolower($0) ~ /^ *http\// {c=$2} END {print c}' "$_vf" 2>/dev/null || true)"
+  _code=""
+  if _out="$(curl -q -sS --location --max-time 8 --proto '=https' --proto-redir '=https' \
+    --dump-header "$_vf" --data "token=${PUSHOVER_TOKEN}&user=${PUSHOVER_USER}" \
+    "https://api.pushover.net/1/users/validate.json" 2>/dev/null)"; then
+    _code="$(awk 'tolower($0) ~ /^ *http\// {c=$2} END {print c}' "$_vf" 2>/dev/null || true)"
+  fi
   rm -f "$_vf" 2>/dev/null || true
   [ "$_code" = "200" ] || { echo fail; return 0; }
   printf '%s' "$_out" | grep -Eq '"status"[[:space:]]*:[[:space:]]*1([[:space:]]*[,}])' ||
@@ -353,43 +349,37 @@ EOF
 # error) and HTTP_BODY. FAIL-OPEN: NEVER fails the script (important, since
 # `set -eu` is active - an unreachable service must not terminate the script;
 # hence `|| true` everywhere).
-# BusyBox wget (Alpine image docker:28-cli, no curl) writes the headers incl.
-# status line with -S to stderr AND exits with a non-zero code on HTTP 4xx/5xx
-# - so we read the code from the status line, NOT from the exit code
-# (ListenBrainz 400 / iTunes 429 count as reachable). Timeout 8s.
+# Read the final HTTP status even for 4xx/5xx responses: ListenBrainz 400 and
+# iTunes 429 count as reachable. A TLS/network failure stays HTTP_CODE=000.
 # $1=URL, $2=optional one header ("Key: value").
 http_probe() {
   _url="$1"; _hdr="${2:-}"
   _errf="/tmp/wd/.probe.hdr.$$"
   HTTP_CODE="000"; HTTP_BODY=""
+  case "$_url" in
+    https://*) _redirect_protocols='=https' ;;
+    *) _redirect_protocols='=http,https' ;;
+  esac
   if [ -n "$_hdr" ]; then
-    HTTP_BODY="$(wget -q -S -O - --timeout=8 --header "$_hdr" "$_url" 2>"$_errf" || true)"
+    if HTTP_BODY="$(curl -q -sS --location --max-time 8 --proto '=http,https' \
+      --proto-redir "$_redirect_protocols" --dump-header "$_errf" --header "$_hdr" "$_url" 2>/dev/null)"; then
+      _code="$(awk 'tolower($0) ~ /^ *http\// {c=$2} END {print c}' "$_errf" 2>/dev/null || true)"
+    else
+      HTTP_BODY=""; _code=""
+    fi
   else
-    HTTP_BODY="$(wget -q -S -O - --timeout=8 "$_url" 2>"$_errf" || true)"
+    if HTTP_BODY="$(curl -q -sS --location --max-time 8 --proto '=http,https' \
+      --proto-redir "$_redirect_protocols" --dump-header "$_errf" "$_url" 2>/dev/null)"; then
+      _code="$(awk 'tolower($0) ~ /^ *http\// {c=$2} END {print c}' "$_errf" 2>/dev/null || true)"
+    else
+      HTTP_BODY=""; _code=""
+    fi
   fi
-  # Last HTTP/ status line from the headers (last one because of possible redirects).
-  _code="$(awk 'tolower($0) ~ /^ *http\// {c=$2} END {print c}' "$_errf" 2>/dev/null || true)"
   rm -f "$_errf" 2>/dev/null || true
   case "$_code" in
     [1-5][0-9][0-9]) HTTP_CODE="$_code" ;;
     *) HTTP_CODE="000" ;;
   esac
-  # TLS/CA fallback ONLY if no status line came at all (a real network/TLS
-  # error, not a 4xx). Covers a possibly missing CA bundle - just like the
-  # fallback in _post. On a plain 4xx it is NOT retried.
-  if [ "$HTTP_CODE" = "000" ]; then
-    if [ -n "$_hdr" ]; then
-      HTTP_BODY="$(wget -q -S -O - --timeout=8 --no-check-certificate --header "$_hdr" "$_url" 2>"$_errf" || true)"
-    else
-      HTTP_BODY="$(wget -q -S -O - --timeout=8 --no-check-certificate "$_url" 2>"$_errf" || true)"
-    fi
-    _code="$(awk 'tolower($0) ~ /^ *http\// {c=$2} END {print c}' "$_errf" 2>/dev/null || true)"
-    rm -f "$_errf" 2>/dev/null || true
-    case "$_code" in
-      [1-5][0-9][0-9]) HTTP_CODE="$_code" ;;
-      *) HTTP_CODE="000" ;;
-    esac
-  fi
 }
 
 # Reachability of ONE external service. Echo: "ok", "problem" or "skip"
@@ -551,6 +541,58 @@ WATCH_STATUS_SERVICES="${WATCH_STATUS_SERVICES:-charts-sync charts-hitparade cha
 
 read_num() { cat "$1" 2>/dev/null || echo 0; }
 
+_watch_status() {
+  _ws_svc="$1"
+  _ws_dir="$2"
+  _ws_now="$3"
+  _ws_file="$WATCH_STATUS_DIR/$_ws_svc.json"
+  _ws_status="$(_status_field status "$_ws_file")"
+  _ws_alarmed="$(read_num "$_ws_dir/st-$_ws_svc.alarm")"
+  # A service owns its error/recovery pair only after accepted delivery.
+  if [ "$(_status_field error_notification_owner "$_ws_file")" = "$_ws_svc" ]; then
+    echo 0 > "$_ws_dir/st-$_ws_svc.bad"
+    echo 0 > "$_ws_dir/st-$_ws_svc.good"
+    echo 0 > "$_ws_dir/st-$_ws_svc.alarm"
+    return
+  fi
+
+  case "$_ws_status" in
+    ok|idle)
+      echo 0 > "$_ws_dir/st-$_ws_svc.bad"
+      _ws_good="$(read_num "$_ws_dir/st-$_ws_svc.good")"
+      _ws_good=$((_ws_good + 1))
+      echo "$_ws_good" > "$_ws_dir/st-$_ws_svc.good"
+      if [ "$_ws_alarmed" = "1" ] && [ "$_ws_good" -ge "$RECOVER_POLLS" ]; then
+        log "$(t watchdog.log.status_recovered "$_ws_svc" "$_ws_good")"
+        notify "$(t watchdog.notify.status_recovered_title "$_ws_svc")" "$(t watchdog.notify.status_recovered_msg "$_ws_svc")"
+        echo 0 > "$_ws_dir/st-$_ws_svc.alarm"
+      fi
+      ;;
+    error)
+      echo 0 > "$_ws_dir/st-$_ws_svc.good"
+      _ws_bad="$(read_num "$_ws_dir/st-$_ws_svc.bad")"
+      _ws_bad=$((_ws_bad + 1))
+      echo "$_ws_bad" > "$_ws_dir/st-$_ws_svc.bad"
+      if [ "$_ws_bad" -ge "$DEBOUNCE" ] && [ "$_ws_alarmed" != "1" ]; then
+        _ws_last="$(read_num "$_ws_dir/st-$_ws_svc.last")"
+        if [ "$_ws_last" -eq 0 ] || [ "$((_ws_now - _ws_last))" -ge "$COOLDOWN" ]; then
+          log "$(t watchdog.log.status_problem "$_ws_svc" "$_ws_bad")"
+          _notify_status_problem "$_ws_svc" "$(_status_field message "$_ws_file")"
+          echo 1 > "$_ws_dir/st-$_ws_svc.alarm"
+          echo "$_ws_now" > "$_ws_dir/st-$_ws_svc.last"
+        else
+          log "$(t watchdog.log.status_problem_cooldown "$_ws_svc")"
+          echo 1 > "$_ws_dir/st-$_ws_svc.alarm"
+        fi
+      fi
+      ;;
+    *)
+      echo 0 > "$_ws_dir/st-$_ws_svc.bad"
+      echo 0 > "$_ws_dir/st-$_ws_svc.good"
+      ;;
+  esac
+}
+
 # Main flow: start banner, state directory, continuous loop. Behind the
 # lib-only switch (see end of file) so the script can be sourced in tests
 # without starting the loop or producing a stray log line / /tmp/wd. The
@@ -682,47 +724,10 @@ main_loop() {
     # Pages when a service's <service>.json reports status="error". Same
     # anti-spam/anti-flap machine as the containers, with its OWN st- marker
     # namespace (so a container named like a watched service cannot collide).
-    # DEBOUNCE/RECOVER_POLLS/COOLDOWN reused from the container part. error =>
-    # problem; ok/idle/running/empty => ok (quiet; a transient read race must
-    # not page).
+    # Running and unreadable/missing statuses cannot prove recovery.
     if [ "$WATCH_STATUS_ENABLED" = "1" ]; then
       for svc in $WATCH_STATUS_SERVICES; do
-        _stfile="$WATCH_STATUS_DIR/$svc.json"
-        _st="$(_status_field status "$_stfile")"
-        if [ "$_st" = "error" ]; then res=problem; else res=ok; fi
-        alarmed="$(read_num "/tmp/wd/st-$svc.alarm")"
-
-        if [ "$res" = "ok" ]; then
-          echo 0 > "/tmp/wd/st-$svc.bad"
-          good="$(read_num "/tmp/wd/st-$svc.good")"
-          good=$((good + 1))
-          echo "$good" > "/tmp/wd/st-$svc.good"
-          # All-clear only on an open alarm AND stably ok again.
-          if [ "$alarmed" = "1" ] && [ "$good" -ge "$RECOVER_POLLS" ]; then
-            log "$(t watchdog.log.status_recovered "$svc" "$good")"
-            notify "$(t watchdog.notify.status_recovered_title "$svc")" "$(t watchdog.notify.status_recovered_msg "$svc")"
-            echo 0 > "/tmp/wd/st-$svc.alarm"
-          fi
-        else
-          echo 0 > "/tmp/wd/st-$svc.good"
-          bad="$(read_num "/tmp/wd/st-$svc.bad")"
-          bad=$((bad + 1))
-          echo "$bad" > "/tmp/wd/st-$svc.bad"
-          # Problem only after DEBOUNCE continuous error polls, no open alarm,
-          # cooldown since the last message expired.
-          if [ "$bad" -ge "$DEBOUNCE" ] && [ "$alarmed" != "1" ]; then
-            last="$(read_num "/tmp/wd/st-$svc.last")"
-            if [ "$last" -eq 0 ] || [ "$((now - last))" -ge "$COOLDOWN" ]; then
-              log "$(t watchdog.log.status_problem "$svc" "$bad")"
-              _notify_status_problem "$svc" "$(_status_field message "$_stfile")"
-              echo 1 > "/tmp/wd/st-$svc.alarm"
-              echo "$now" > "/tmp/wd/st-$svc.last"
-            else
-              log "$(t watchdog.log.status_problem_cooldown "$svc")"
-              echo 1 > "/tmp/wd/st-$svc.alarm"
-            fi
-          fi
-        fi
+        _watch_status "$svc" /tmp/wd "$now"
       done
     fi
 
@@ -732,14 +737,16 @@ main_loop() {
     # Hence NO .alarm/.bad/.good state machine and NO notify() for Pushover -
     # only one log() entry per poll on problems. The validate call
     # (POST /1/users/validate.json) consumes NO message budget. Only check when
-    # both credentials are set. POST via --post-data (NOT as a GET query) so the
+    # both credentials are set. POST the body (NOT as a GET query) so the
     # credentials do not end up in the request path/log.
     if [ -n "$PUSHOVER_TOKEN" ] && [ -n "$PUSHOVER_USER" ]; then
       _povf="/tmp/wd/.pov.hdr.$$"
-      _povout="$(wget -q -S -O - --timeout=8 \
-        --post-data "token=${PUSHOVER_TOKEN}&user=${PUSHOVER_USER}" \
-        "https://api.pushover.net/1/users/validate.json" 2>"$_povf" || true)"
-      _povcode="$(awk 'tolower($0) ~ /^ *http\// {c=$2} END {print c}' "$_povf" 2>/dev/null || true)"
+      _povcode=""
+      if _povout="$(curl -q -sS --location --max-time 8 --proto '=https' --proto-redir '=https' \
+        --dump-header "$_povf" --data "token=${PUSHOVER_TOKEN}&user=${PUSHOVER_USER}" \
+        "https://api.pushover.net/1/users/validate.json" 2>/dev/null)"; then
+        _povcode="$(awk 'tolower($0) ~ /^ *http\// {c=$2} END {print c}' "$_povf" 2>/dev/null || true)"
+      fi
       rm -f "$_povf" 2>/dev/null || true
       case "$_povcode" in
         200)

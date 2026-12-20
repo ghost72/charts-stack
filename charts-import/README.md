@@ -2,6 +2,19 @@
 
 # charts-import
 
+Erfolgreiche YouTube-Imports erhalten im Import-Log zusätzlich
+`youtube_mode=manual` oder `youtube_mode=automatic`. Die Zuordnung verwendet
+die Manifestquellen und die vom automatischen Fallback gespeicherte Video-ID,
+nicht den Dateinamen oder die Audiobitrate. Das bestehende `source`-Feld samt
+Playlist-Herkunft bleibt unverändert. Der Tages-Digest zeigt daraus getrennte
+Summen; fehlgeschlagene oder quarantänisierte Dateien erhalten keinen
+erfolgreichen Import-Eintrag. Das manuelle `accept_anyway=True` und alle
+Qualitätsprüfungen bleiben unverändert.
+
+Die Duplikatprüfung unterscheidet in Klammern benannte Remixe vom Original
+und von anderen Remixen. Andere Schreibweisen sind nicht zuverlässig abgedeckt;
+die separat konfigurierten Quarantänefilter bleiben unverändert.
+
 Sortiert die von **slskd** heruntergeladenen Chart-Songs automatisch in die
 **Navidrome-Library** ein und räumt den Download-Ordner nach einer gewissen
 Zeit wieder auf.
@@ -1146,9 +1159,10 @@ Wenn du den `_rejected`-Ordner nicht mehr brauchst, kannst du ihn einfach
 löschen.
 
 **Werden viele Dateien abgelehnt?**
-Normalerweise nein. charts-download filtert Lyrics/Remix/FLAC schon beim
-Download weg, daher kommt beim Türsteher selten noch etwas an. Er ist vor allem
-das Sicherheitsnetz für Altbestände und manuell abgelegte Dateien.
+charts-download filtert FLAC und nicht angeforderte Varianten bereits bei der
+Suche. Seine Keyword-Liste ist unabhängig von `REJECT_KEYWORDS`: Ein explizit
+gesuchter Remix kann hier weiterhin in Quarantäne landen, wenn `remix` im
+Importfilter aktiv ist.
 
 **Ein legitimer Song wird fälschlich abgelehnt.**
 Prüfe den `_rejected`-Ordner. Bei einem Fehlalarm durch ein Keyword kannst du

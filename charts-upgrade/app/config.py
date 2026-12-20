@@ -105,6 +105,7 @@ SEARCH_WAIT_SECONDS = _get_int("SEARCH_WAIT_SECONDS", 25)
 # task). Default: every 24h.
 INTERVAL_MINUTES = _get_int("INTERVAL_MINUTES", 1440)
 RUN_ON_START = _get_bool("RUN_ON_START", True)
+SOUND_CHECK_ENABLED = _get_bool("UPGRADE_SOUND_CHECK_ENABLED", False)
 
 # --- State / Manifest ---
 # Own state (analyzed-files cache + triggered upgrades). Sits in the shared

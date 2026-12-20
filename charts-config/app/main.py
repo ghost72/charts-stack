@@ -27,7 +27,8 @@ from fastapi.responses import (HTMLResponse, JSONResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 
 from . import (artist_scenes, audio, collector, config, convert, editor,
-               env_editor, i18n, library, missing_songs, playlist_rules, song_mappings, trash)
+               env_editor, i18n, library, missing_songs, playlist_rules, song_mappings,
+               sound_check, trash)
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s")
@@ -110,7 +111,7 @@ async def login_page(error: str = ""):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{i18n.t("config.login.doc_title")}</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v=config51"></head>
+<link rel="stylesheet" href="/static/style.css?v=config54"></head>
 <body class="login"><div class="card">
 <h1>{i18n.t("config.login.heading")}</h1><div class="sub">{i18n.t("config.login.prompt")}</div>
 <form method="post" action="/login">
@@ -508,6 +509,98 @@ async def api_missing_search(request: Request, q: str = "", limit: int = 20):
     if not _current_user(request):
         return JSONResponse(status_code=401, content={"error": i18n.t("config.api.not_authed")})
     return JSONResponse({"ok": True, "results": editor.search(q, limit, exclude_samplers=True)})
+
+
+@app.get("/api/sound-check")
+async def api_sound_check(request: Request, view: str = "suspects"):
+    if not _current_user(request):
+        return JSONResponse(status_code=401, content={"error": i18n.t("config.api.not_authed")})
+    if os.environ.get("UPGRADE_SOUND_CHECK_ENABLED", "0") != "1":
+        return JSONResponse({"enabled": False})
+    if view not in ("suspects", "checked", "pending", "errors", "unmatched", "ambiguous"):
+        return JSONResponse(status_code=400, content={"error": "Invalid sound check view"})
+    try:
+        data = sound_check.load_report()
+        confirmed = sound_check.load_confirmed()
+        rows = []
+        details_available = True
+        if view in ("pending", "unmatched", "ambiguous"):
+            details = data.get("details")
+            if details is None:
+                details_available = False
+                source = []
+            elif not isinstance(details, dict) or not isinstance(details.get(view), list):
+                raise ValueError("Invalid sound check details")
+            else:
+                source = details[view]
+                if len(source) != data[view]:
+                    raise ValueError("Inconsistent sound check details")
+            for entry in source:
+                if (not isinstance(entry, dict)
+                        or not isinstance(entry.get("artist"), str)
+                        or not isinstance(entry.get("title"), str)):
+                    raise ValueError("Invalid sound check detail")
+                if view == "pending":
+                    path = entry.get("path")
+                    if not isinstance(path, str) or not path or os.path.isabs(path) or os.path.normpath(path) != path:
+                        raise ValueError("Invalid sound check path")
+                    rows.append({"artist": entry["artist"], "title": entry["title"], "path": path})
+                elif view == "ambiguous":
+                    paths = entry.get("paths")
+                    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+                        raise ValueError("Invalid sound check paths")
+                    rows.append({"artist": entry["artist"], "title": entry["title"], "paths": paths})
+                else:
+                    rows.append({"artist": entry["artist"], "title": entry["title"]})
+        for path, row in data["files"].items() if view in ("suspects", "checked", "errors") else ():
+            if (not isinstance(path, str) or not isinstance(row, dict)
+                    or not isinstance(row.get("signature"), str)):
+                raise ValueError("Invalid sound check row")
+            is_error = "error" in row
+            is_confirmed = row.get("suspect") and confirmed.get(path) == row.get("signature")
+            if (view == "checked" or (view == "errors" and is_error) or
+                    (view == "suspects" and (is_error or (row.get("suspect") and not is_confirmed)))):
+                if not path or os.path.isabs(path) or os.path.normpath(path) != path:
+                    raise ValueError("Invalid sound check path")
+                try:
+                    library_path = editor._guarded_realpath(os.path.join(config.MUSIC_DIR, path))
+                except editor.EditorError as err:
+                    raise ValueError("Invalid sound check path") from err
+                band = sound_check.peak_band(row) if "error" not in row else "unknown"
+                rows.append({"path": path, "artist": row.get("artist", ""),
+                             "title": row.get("title", ""), "error": is_error,
+                             "suspect": bool(row.get("suspect")), "confirmed": bool(is_confirmed),
+                             "signature": row.get("signature", ""), "band": band,
+                             "peak_count": row.get("peak_count") if band != "unknown" else None,
+                             "library_path": library_path})
+        order = {"many": 0, "more": 1, "few": 2, "unknown": 3}
+        if view in ("suspects", "checked", "errors"):
+            rows.sort(key=lambda row: (order[row["band"]], -(row["peak_count"] or 0)))
+        return JSONResponse({"enabled": True, "audio_enabled": config.TAGEDITOR_AUDIO_ENABLED,
+                             "generated_at": data["generated_at"], "checked": len(data["files"]),
+                             "pending": data["pending"], "errors": data["errors"],
+                             "unmatched": data["unmatched"], "ambiguous": data["ambiguous"],
+                             "details_available": details_available, "songs": rows})
+    except (OSError, ValueError) as err:
+        logger.warning("Sound check report unavailable: %s", err)
+        return JSONResponse(status_code=503, content={"error": i18n.t("config.ui.missing.sound_unavailable")})
+
+
+@app.post("/api/sound-check/confirm")
+async def api_sound_check_confirm(request: Request, path: str = Form(""), signature: str = Form("")):
+    if not _current_user(request):
+        return JSONResponse(status_code=401, content={"error": i18n.t("config.api.not_authed")})
+    if os.environ.get("UPGRADE_SOUND_CHECK_ENABLED", "0") != "1":
+        return JSONResponse(status_code=409, content={"error": i18n.t("config.ui.missing.sound_disabled")})
+    try:
+        sound_check.confirm(path, signature)
+        return JSONResponse({"ok": True})
+    except (sound_check.ConfirmationConflict, editor.EditorError) as err:
+        logger.warning("Sound check confirmation rejected: %s", err)
+        return JSONResponse(status_code=409, content={"error": i18n.t("config.ui.missing.sound_changed")})
+    except (OSError, ValueError) as err:
+        logger.warning("Could not save sound check confirmation: %s", err)
+        return JSONResponse(status_code=503, content={"error": i18n.t("config.ui.missing.sound_unavailable")})
 
 
 @app.post("/api/missing-songs/mapping")

@@ -12,6 +12,68 @@ deployed together, so a single stack version is the honest unit.
 
 ## [Unreleased]
 
+## [2.7.0]
+
+At preparation, the latest download fixes had not yet completed multi-day NAS
+testing; successful long-term queue rotation and additional imports remained
+unconfirmed.
+
+### Added
+- Show the latest real manual and automatic YouTube attempt outcomes separately
+  in the dashboard, including verification-required and stale observations.
+- Show separate manual and automatic YouTube import totals in the daily Digest,
+  using an explicit mode recorded by Import after successful library imports.
+  Preserve playlist origins, manual quality acceptance and the notification
+  size limit; do not guess modes for historical combined-source records.
+
+### Fixed
+- Require slskd's HTTP-201 enqueue response to confirm the requested file
+  before recording a successful download request.
+- Prevent songs whose Soulseek providers all fail to enqueue from repeatedly
+  starving later songs in the same source; retain the Energy queue's rotation.
+- Retry a rejected slskd search once after a short login recovery check;
+  identify YouTube bot-verification errors in the Songrequest form.
+- Remove the Docker proxy's TCP listener and network access. Only Watchdog and
+  Dashboard share its filtered Unix socket (0660, PGID), mounted read-only in
+  clients. This replaces insufficient bridge-only isolation. Build/test the
+  derived proxy image and recreate these three services; application data and
+  host firewall rules remain unchanged.
+- Verify TLS certificates for Watchdog HTTP checks and Pushover requests using
+  curl; never retry certificate failures insecurely. Build its dedicated image
+  before recreating the Watchdog.
+- Avoid duplicate Energy/Watchdog status pushes after accepted Energy delivery.
+  Show readable station names and last newly recorded times in bounded source
+  alerts; reject hour-old broadcast metadata as current observations and
+  start bounded background reads for empty metadata blocks.
+- Collect later Energy ICY titles when a channel initially returns an empty
+  StreamTitle, without blocking polling of other active channels.
+- Prevent Watchdog from treating an in-progress or unreadable service status as
+  recovery, avoiding repeated alerts for the same unresolved error.
+- Honor Compose's explicit Flashback interval when it differs from the value
+  passed through `env_file`; preserve direct-start settings and the default.
+- Send normal Energy status summaries at most once per 24 hours, retaining
+  the existing matching cadence, missing lists and independent error alerts.
+- Keep compact Digest origin overviews on separate lines when many long source
+  names exceed the full-label overview limit, avoiding crowded wrapped rows.
+- Separate slsk and automatic YouTube download summaries and the origin
+  overview with blank lines, retaining the notification size budget.
+- Add an opt-in automatic YouTube fallback after an empty slsk search, with
+  strict release/version matching and measurable pre-import quality checks.
+  Preserve missing-list identity and playlist origins without manual quality
+  overrides; manual YouTube acceptance remains unchanged.
+- Skip invalid title-only fallbacks such as "1 + 1" with an explicit warning,
+  retaining full artist/title searches and valid numeric titles such as "99".
+- Avoid treating requested "Best Of You" title words as compilation markers
+  during searches; detect Bravo The Hits, Club Hits and CURRENT_HITS folders.
+- Distinguish explicitly bracketed remixes from originals and other remixes
+  during library matching and duplicate checks; other spellings remain
+  heuristic.
+- Avoid rejecting requested numeric titles as DJ BPM values or treating
+  "Hits Different" as a compilation solely because it contains "Hits".
+- Handle empty brackets and accents in the download search variant filter.
+- Apply requested-title-aware keyword and BPM checks to Songrequest and Upgrade
+  while retaining configured compilation, bitrate and provider-slot guards.
+
 ## [2.6.0] - 2026-12-03
 
 ### Added

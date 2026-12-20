@@ -418,6 +418,8 @@ def _services_for(key: str, groups: list[str]) -> list[str]:
         return ["charts-sync"]
     if key in {"MIN_BITRATE"}:
         return ["charts-download", "charts-songrequest", "charts-upgrade", "charts-import"]
+    if key == "REJECT_KEYWORDS":
+        return ["charts-import"]
     if key == "MAX_PER_RUN":
         return ["charts-download", "charts-upgrade"]
     if key in {"REJECT_UPSAMPLED", "REJECT_UPSAMPLED_MIN_BITRATE",
@@ -425,8 +427,9 @@ def _services_for(key: str, groups: list[str]) -> list[str]:
         return ["charts-import", "charts-songrequest"]
     if key == "DRY_RUN":
         return ["charts-download"]
-    if key == "UPGRADE_DRY_RUN":
-        return ["charts-upgrade"]
+    if key in {"UPGRADE_DRY_RUN", "UPGRADE_SOUND_CHECK_ENABLED"}:
+        return (["charts-upgrade", "charts-config"] if key == "UPGRADE_SOUND_CHECK_ENABLED"
+                else ["charts-upgrade"])
     if key in {"KEEP_LATEST", "REJECTED_RETENTION_DAYS",
                "TRASH_RETENTION_DAYS"}:
         return ["charts-import"]

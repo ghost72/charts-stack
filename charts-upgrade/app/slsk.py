@@ -23,7 +23,7 @@ from . import config
 from .i18n import t
 from .matching import (
     artist_in_path, has_excluded_keyword, is_compilation, looks_like_dj_edit,
-    match_score, normalize,
+    match_score, normalize, requested_variant_matches,
 )
 
 logger = logging.getLogger(__name__)
@@ -115,7 +115,7 @@ def _run_search(client, query: str) -> str | None:
 
 
 def _rank_candidates(responses: list[dict], query_norm: str, require_artist: str = "",
-                     blocked_users: set[str] | None = None):
+                     blocked_users: set[str] | None = None, requested: str = ""):
     """
     Scores all search responses and returns a quality-sorted list of matching
     MP3 candidates (>= MIN_BITRATE). Best result first.
@@ -139,11 +139,13 @@ def _rank_candidates(responses: list[dict], query_norm: str, require_artist: str
             if bitrate < config.MIN_BITRATE:
                 continue
             filename = f.get("filename", "")
-            bad = has_excluded_keyword(filename, config.EXCLUDE_KEYWORDS)
+            bad = has_excluded_keyword(filename, config.EXCLUDE_KEYWORDS, requested)
             if bad:
                 logger.debug(t("download.slsk.rejected_keyword", keyword=bad, filename=filename))
                 continue
-            if looks_like_dj_edit(filename):
+            if not requested_variant_matches(filename, requested, config.EXCLUDE_KEYWORDS):
+                continue
+            if looks_like_dj_edit(filename, requested):
                 logger.debug(t("download.slsk.rejected_dj_edit", filename=filename))
                 continue
             if require_artist and not artist_in_path(require_artist, filename):
@@ -153,7 +155,7 @@ def _rank_candidates(responses: list[dict], query_norm: str, require_artist: str
             score = match_score(query_norm, filename)
             if score < config.MATCH_THRESHOLD:
                 continue
-            not_compilation = 0 if is_compilation(filename) else 1
+            not_compilation = 0 if is_compilation(filename, requested) else 1
             # charts-upgrade NEVER loads compilations as a replacement
             # (REJECT_COMPILATIONS is hard-wired on here): a curated single/album
             # must not be replaced by a sampler rip.
@@ -200,17 +202,21 @@ def find_candidates(client, artist: str, title: str,
     query_norm = normalize(query)
 
     responses = _search_and_collect(client, query)
-    ranked = _rank_candidates(responses, query_norm, blocked_users=blocked_users)
+    ranked = _rank_candidates(responses, query_norm, blocked_users=blocked_users, requested=query)
     if ranked:
         return ranked
 
     title_query = title.strip()
     if normalize(title_query) == query_norm:
         return []
+    if not any(len(term) > 1 and not term.startswith("-")
+               for term in title_query.split(" ")):
+        logger.warning(t("download.slsk.invalid_title_fallback", title=title_query))
+        return []
     logger.info(t("download.slsk.title_only_fallback", title=title_query))
     responses = _search_and_collect(client, title_query)
     return _rank_candidates(responses, query_norm, require_artist=artist,
-                            blocked_users=blocked_users)
+                            blocked_users=blocked_users, requested=query)
 
 
 def enqueue(client, username: str, file_dict: dict) -> bool:

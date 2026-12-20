@@ -2,6 +2,62 @@
 
 # charts-upgrade
 
+## Optionale Klangprüfung
+
+`UPGRADE_SOUND_CHECK_ENABLED=1` aktiviert die getrennte, standardmässig
+ausgeschaltete Prüfung. Sie liest Musik nur und löst selbst weder Download
+noch Austausch aus. Der bestehende Upgrade-Workflow wird dadurch nicht
+deaktiviert; `UPGRADE_DRY_RUN` steuert diesen separat.
+
+Anhand des Manifests werden Dateien über Künstler und Titel zugeordnet. Dies ist
+nur eine Näherung: ältere Importe können fehlen, und mehrere Dateien können zu
+einem Titel passen. Die Config zeigt fehlende und mehrdeutige Zuordnungen,
+Fortschritt und Fehler. Die in der Library erkannten Audioformate werden
+geprüft, nicht nur MP3. Die gesamte Datei wird mit FFmpeg dekodiert; Fehler und
+Zeitüberschreitungen gelten nicht als unauffällig. Pro Lauf sind höchstens
+`MAX_SCAN_PER_RUN` neue/geänderte Dateien, etwa fünf Minuten plus maximal
+eine Minute für die letzte Datei vorgesehen. Ergebnisse werden bei Änderungen
+neu gemessen, Fehler später wiederholt.
+Ab dem nächsten Lauf mit dieser Version enthält der Bericht zusätzlich die
+ausstehenden Dateien sowie fehlende und mehrdeutige Titelzuordnungen für die
+Config-Filter. Bestehende Berichte und Bestätigungen bleiben erhalten.
+
+FFmpeg hört nicht: Die Prüfung zählt nach Konvertierung in 16-Bit-PCM
+Spitzenwerte. Ein FFmpeg-Spitzenzählwert ab 100 bei einem Peak ab -0,01 dBFS ergibt
+einen **Verdacht**, keine Diagnose. MP3-Dekodierung und lautes Mastering können
+die Messung beeinflussen; leise verzerrte Aufnahmen, Bassprobleme und Defekte
+von Lautsprechern oder Verstärkern können unentdeckt bleiben. Messung nur an
+künstlichen Testsignalen verifiziert, nicht an realen Problemdateien kalibriert.
+Ein lokaler Test mit einem unverzerrten 997-Hz-Sinus ergab beim WAV keinen
+Verdacht, nach MP3-Kodierung aber 108 Spitzen und damit einen Verdacht. Die
+Meldung belegt somit nicht, dass die Aufnahme hörbar schlecht klingt.
+
+Die Liste steht in Config unter **Fehlende Songs → Klangproblem** und ordnet
+Verdachtsfälle nach dem bestehenden FFmpeg-Zählwert in
+100–999, 1'000–9'999 und ab 10'000 ein; höhere Werte stehen zuerst. Die
+Grenzen sind nicht anhand von Hörproben kalibriert und kein Wahrscheinlichkeits-
+oder Qualitätsurteil. Songlänge, Kanäle und FFmpeg-Version beeinflussen den
+Zählwert; er ist keine exakte Zahl abgeschnittener Samples.
+
+Neue oder geänderte Verdachtsfälle werden frühestens einmal pro 24 Stunden über die für
+Upgrade konfigurierten Pushover-Geräte gemeldet; die Annahme durch mindestens
+ein Gerät zählt als gesendet. Fehler bei anderen Geräten stehen im Log und
+werden für diese Meldung nicht wiederholt. Der Bericht liegt unter
+`state/.charts-status/sound-check.json`. Diese Datei und die Musik nicht
+überschreiben.
+In Config bestätigte Verdachtsfälle bleiben bis zur Änderung von Dateigrösse
+oder Änderungszeit ausgeblendet
+und werden für denselben Dateistand nicht erneut gemeldet. Die Bestätigungen
+stehen separat in `state/.charts-status/sound-check-confirmed.json`.
+
+Ungültige Titel-only-Suchen wie „1 + 1“ werden mit Warnung übersprungen:
+Soulseek benötigt einen nicht ausgeschlossenen Begriff mit zwei Zeichen.
+Die vollständige Suche mit Künstler bleibt erhalten.
+
+Bei der Ersatzsuche wird „Best Of You“ nicht allein wegen `best of` verworfen.
+„Bravo The Hits“, „Club Hits“ und „CURRENT_HITS“ im Ordnerpfad gelten als
+Sampler-Hinweise. Der konservative Album-Scanner bleibt unverändert.
+
 Räumt den **Altbestand** der Navidrome-Library qualitativ auf. Findet Songs mit
 schlechter Qualität und lädt eine echte bessere Version nach – ersetzt aber
 **nur**, wenn die neue Datei nachweislich besser ist.
@@ -68,12 +124,17 @@ sein. Deshalb wird nie blind getauscht:
 Wenn nach dem Ausfiltern nichts Besseres übrig ist, bleibt die **vorhandene
 Datei** – es wird nie eine schlechtere eingespielt.
 
+Der Suchfilter erlaubt Wörter und geklammerte Varianten, die bereits im
+gesuchten Künstler/Titel stehen; zusätzliche ausgeschlossene Varianten bleiben
+gesperrt. Die Dateinamenprüfung ist heuristisch und garantiert keine Identität.
+Sampler-, Bitraten- und Qualitätsprüfungen bleiben davon unabhängig.
+
 ## Compilations sind tabu
 
 Kuratierte Compilations (Bravo Hits, Kuschelrock, …) sind vollständige Alben und
 werden **nie** track-weise durch Soulseek-Singles ersetzt. Der Scanner
 überspringt Compilation-Ordner komplett – erkannt über die Pfad-Heuristik
-(`various`, `best of`, `hits`, …) **plus** Künstler-Streuung im Album-Ordner
+(`various`, `best of`, Ordner `Hits 90`, …) **plus** Künstler-Streuung im Album-Ordner
 (viele verschiedene Artists = Sampler). Steuerbar über `SKIP_COMPILATIONS`.
 
 ## Stellung in der Kette

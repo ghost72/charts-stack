@@ -13,6 +13,15 @@ Monitoring service of the `charts-*` family, together with
 
 ## Layout
 
+The YouTube tile shows the last real attempts separately for manual metadata and
+downloads and automatic search and processing. Red means a failure within
+24 hours, yellow incomplete or older observations, grey no observation; green
+requires four recent successes. Timestamps identify old observations. A
+successful search does not guarantee a match or import, and processing may
+fail because of quality or local storage. No extra YouTube probe or automatic
+verification is performed. Observations require updated Songrequest and
+Download services.
+
 Tiles remain fully opaque when grey or expanded. Inputs and login use the
 dark theme with visible keyboard focus.
 
@@ -200,8 +209,14 @@ needed) and use **HTTPS** – the login uses a session cookie.
 - Runs as an **unprivileged user** (youruser, `PUID:PGID`), **not** as root.
 - **No** direct Docker socket access: container states are queried **read-only**
   only through the `charts-docker-proxy`
-  (`DOCKER_HOST=tcp://charts-docker-proxy:2375`). The proxy only allows read
+  (`DOCKER_HOST=unix:///run/docker-proxy/docker.sock`). The proxy only allows read
   requests – starting/stopping/exec of containers is blocked.
+- The proxy has no network or TCP listener. Only proxy, dashboard and watchdog
+  share the socket volume, mounted read-only in the clients. The socket has
+  mode `0660` and group `PGID` (default 100). The dashboard retains its application
+  network. Inspect responses may contain secrets; both monitoring clients remain
+  trusted API readers. Build and test the new proxy image before switching, then
+  recreate all three services.
 - Mounts Charts/Music **read-only**.
 
 ## Language & donations

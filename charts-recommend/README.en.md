@@ -5,6 +5,9 @@
 Valid global song mappings from [charts-config](../charts-config) count as
 present on the next match; invalid targets fall back to normal matching.
 
+Library matching distinguishes explicitly bracketed remixes from the original;
+see the [sync README](../charts-sync/README.en.md).
+
 **Multi-user download ("Nachlade") service:** grows the **shared library** from
 the **public listening taste of several ListenBrainz users**. The service writes
 **no playlists** anymore – anything not yet in the library is downloaded

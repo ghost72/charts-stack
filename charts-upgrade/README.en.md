@@ -2,6 +2,54 @@
 
 # charts-upgrade
 
+## Optional sound screening
+
+`UPGRADE_SOUND_CHECK_ENABLED=1` enables this separate, default-off, read-only
+screening. It never downloads or replaces music; the existing upgrade workflow
+is controlled separately by `UPGRADE_DRY_RUN`.
+
+Manifest entries are matched to library files by artist and title. This is
+approximate: older imports can be missing and multiple files can match. Config
+shows unmatched and ambiguous entries, progress, and errors. Recognized audio
+formats, not just MP3, are decoded in full. At most `MAX_SCAN_PER_RUN` new or
+changed files are processed per run, for roughly five minutes plus at most one
+minute for the final file. Changed files are rechecked; errors are retried.
+Starting with the next run of this version, the report also records pending
+files and unmatched and ambiguous titles for Config's filters. Existing
+reports and confirmations are preserved.
+
+FFmpeg cannot hear. After conversion to 16-bit PCM, an FFmpeg peak count of 100
+or more with peak at or above -0.01 dBFS indicates **possible** clipping, not
+a diagnosis.
+MP3 decoding and loud mastering can affect the result; quiet distorted audio,
+bass problems and speaker or amplifier distortion can be missed. Tested with
+synthetic signals, not calibrated against real problem recordings.
+A local test with an undistorted 997 Hz sine produced no WAV warning, but 108
+peak samples and a warning after MP3 encoding. A warning therefore does not
+establish that a recording sounds bad.
+
+Find the report in Config under **Missing songs → Possible sound problems**.
+Suspects are sorted by the stored FFmpeg peak count in provisional bands
+100–999, 1,000–9,999 and 10,000 or more. They are not calibrated listening
+quality or probability estimates. Duration, channels and FFmpeg version affect
+the count; it is not an exact number of clipped samples.
+New or changed suspects trigger a push no more than once per 24 hours via the
+configured upgrade devices; acceptance for at least one device counts as sent.
+Failures for other devices are logged but not retried for that notification.
+The persistent report is `state/.charts-status/sound-check.json`; do not
+overwrite it or the music.
+Suspects confirmed in Config stay hidden and do not trigger another push for
+the same file path, modification time and size. Confirmations are stored separately in
+`state/.charts-status/sound-check-confirmed.json`.
+
+Invalid title-only queries such as "1 + 1" are skipped with a warning:
+Soulseek requires a non-excluded term with at least two characters.
+The full artist/title search is preserved.
+
+Replacement searches do not reject "Best Of You" solely for `best of`.
+"Bravo The Hits", "Club Hits" and "CURRENT_HITS" in folder paths are compilation
+hints. The conservative album scanner remains unchanged.
+
 Cleans up the **existing stock** of the Navidrome library in terms of quality.
 Finds low-quality songs and fetches a genuinely better version — but replaces
 **only** when the new file is provably better.
@@ -67,12 +115,17 @@ why nothing is ever swapped blindly:
 If nothing better is left after filtering, the **existing file** stays – a worse
 one is never brought in.
 
+The search filter permits words and bracketed variants already in the requested
+artist/title, while rejecting additional excluded variants. Filename matching
+is heuristic and does not guarantee identity. Compilation, bitrate and quality
+checks remain independent.
+
 ## Compilations are off-limits
 
 Curated compilations (Bravo Hits, Kuschelrock, …) are complete albums and are
 **never** replaced track by track with Soulseek singles. The scanner skips
 compilation folders entirely – recognized via the path heuristic (`various`,
-`best of`, `hits`, …) **plus** artist spread within the album folder (many
+`best of`, folder `Hits 90`, …) **plus** artist spread within the album folder (many
 different artists = sampler). Controllable via `SKIP_COMPILATIONS`.
 
 ## Position in the chain

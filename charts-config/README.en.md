@@ -2,6 +2,9 @@
 
 # charts-config
 
+Target-collision checks distinguish explicitly bracketed remixes from the
+original and other remixes; other spellings are not reliably covered.
+
 ## Artist mixing
 
 Under **Artists & scenes → Artist mixing**, change the order individually for
@@ -16,6 +19,39 @@ M3U; a player can also apply its own sort order. See
 [charts-sync](../charts-sync/README.en.md#playlist-order-playlist_order).
 
 ## Missing songs and mappings
+
+Missing songs and sound screening have separate panels. Long lists and saved
+mappings scroll independently, with their controls available in each panel.
+
+Optional sound screening displays existing files with possible clipping and
+analysis errors here. The automated measurement is not a listening test or a diagnosis. See
+[charts-upgrade](../charts-upgrade/README.en.md#optional-sound-screening)
+for activation and limitations.
+When `UPGRADE_SOUND_CHECK_ENABLED=0`, a short notice replaces the screening
+panel; loading errors remain visible.
+Entries can be played directly (MP3, `TAGEDITOR_AUDIO_ENABLED=1`). The flag
+defaults to off and the Tag Editor audio security guidance applies here too.
+Embedded covers are loaded from visible files; a placeholder is shown if
+absent or over the preview size limit. No covers are downloaded from the web.
+The **Show** selector offers suspects and errors, processed and pending files,
+errors, unmatched titles, and ambiguous titles with their matching paths.
+Processed includes errors and confirmed suspects; an earlier error can also be
+pending a retry. Unmatched and ambiguous counts refer to titles, not files.
+Pending, unmatched, and ambiguous details become available after the next
+screening run with the updated upgrade service; older reports show a notice.
+The list groups suspects by their stored FFmpeg peak count: 100–999,
+1,000–9,999, and 10,000 or more, largest first. These provisional count bands
+are not a validated likelihood or severity of an audible problem. Duration,
+channels, and FFmpeg version can affect the count; it is not an exact number
+of confirmed clipped samples. Rows without counts and analysis errors remain
+visible but unclassified.
+
+Choose **Confirm as not a problem** to hide a suspect. The confirmation applies
+to the path and checked file version (modification time and size). If either
+changes, it will be rechecked and a new suspicion shown again. Changes that
+leave both values identical may go undetected. Analysis errors
+cannot be confirmed. Back up `state/.charts-status/sound-check-confirmed.json`
+with the state; neither music files nor the report are modified.
 
 The **Missing songs** tab shows missing-list snapshots, source and file time,
 and reports configured lists that it cannot access. Download-state labels
@@ -49,12 +85,18 @@ older missing snapshots even after a mapping. Back up
 Primary actions are blue, cancel/reload neutral, delete red and enable/restore
 green; tab navigation and audio controls retain their own styles. All input
 fields, including toolbar filters and selects, use the dark theme with visible
-keyboard focus. Tab and section headings are highlighted in light blue
-throughout Config.
+keyboard focus. Tab, section and key list titles are highlighted in light blue
+throughout Config, with a fine border around panels and distinct list backgrounds. Long result
+lists and `.env` groups scroll independently and are keyboard-accessible;
+action and warning colours remain unchanged.
 The `.env` editor places users/permissions, slskd and language immediately
 after required settings, then groups interfaces, sources, download/import and
 notifications. Display order does not change the template or saved values.
 `TZ` also displays a localized time-zone label without changing the variable.
+Under fine-tuning, `REJECT_KEYWORDS` accepts a comma-separated list. The
+displayed default list is a placeholder: empty or unset uses the defaults, a
+custom list replaces them entirely, and `off`/`none` disables only keyword
+checks. Recreate `charts-import` afterwards; existing quarantined files stay put.
 
 Language, switches, playlist order, Recommend period and Hitparade/Digest time
 settings have predefined choices. Invalid new values are also rejected by the

@@ -41,7 +41,8 @@ _YEAR_MAP_FILE = yearmap.YEAR_MAP_FILE
 _IMPORT_LOG_FILE = os.path.join(config.CHARTS_STATE_DIR, ".charts-imported-log.jsonl")
 
 
-def _append_import_log(source: str, artist: str, title: str) -> None:
+def _append_import_log(source: str, artist: str, title: str,
+                       youtube_mode: str = "") -> None:
     """Appends ONE import entry to the JSONL log. Errors are not fatal."""
     try:
         rec = {
@@ -50,6 +51,8 @@ def _append_import_log(source: str, artist: str, title: str) -> None:
             "artist": artist or "",
             "title": title or "",
         }
+        if youtube_mode:
+            rec["youtube_mode"] = youtube_mode
         with open(_IMPORT_LOG_FILE, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except OSError as e:
@@ -82,6 +85,16 @@ def _import_source(m: "dict | None") -> str:
     "youtube" is marked today; any other source stamps nothing.
     """
     return "youtube" if "youtube" in tags.manifest_sources(m or {}) else ""
+
+
+def _youtube_import_mode(entry: dict | None) -> str:
+    sources = tags.manifest_sources(entry or {})
+    if "youtube" not in sources:
+        return ""
+    video_id = (entry or {}).get("youtube_id")
+    if isinstance(video_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        return "automatic"
+    return "manual" if sources == ["youtube"] and not video_id else ""
 
 
 def _ensure_pending_marker(artist: str, title: str, src: str,
@@ -325,10 +338,7 @@ def _song_already_present(target: str) -> bool:
 #                     "... Mix", "... Version", "... Edit", "remaster(ed)"
 #   - channel noise:  "Official ...", "Lyric(s) ...", "Audio", "Video",
 #                     "Visualizer", "feat ...", "ft ...", "with ..."
-# NOTE: stripping "(Remix)"/"(... Mix)" is a DELIBERATE behaviour change for the
-# MATCH key only: a true remix upload of an existing base title now folds to the
-# base key and is reported "already present". This does NOT change how the title
-# is written to disk or tagged - callers keep the real submitted title.
+# Explicit bracketed remixes are additionally checked by _remix_key.
 _TITLE_DECORATION = re.compile(
     r"^\s*\d{2,4}\s*$"                                 # bare number group, e.g. [320]
     r"|\d{2,4}\s*k(?:bps|bit|b)?"                      # 320kbps / 320k
@@ -427,6 +437,19 @@ def _title_key(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", t)
 
 
+def _remix_key(title: str) -> tuple[str, ...]:
+    """Identify explicitly bracketed remixes without changing title folding."""
+    groups = re.findall(r"\(([^()]*)\)|\[([^\[\]]*)\]", title or "")
+    keys = []
+    for paren, bracket in groups:
+        body = paren or bracket
+        if re.search(r"\bremix\b", body, re.IGNORECASE):
+            body = unicodedata.normalize("NFKD", body.casefold())
+            body = "".join(c for c in body if not unicodedata.combining(c))
+            keys.append(re.sub(r"[^a-z0-9]+", "", body))
+    return tuple(keys)
+
+
 def _extract_title_from_filename(filename: str) -> str:
     """
     Gets the song title from a file name. Handles both schemes:
@@ -508,6 +531,7 @@ def _song_present_for_artist(music_dir: str, artist: str, title: str) -> str | N
     if not artist_dir:
         return None
     want = _title_key(title)
+    remix = _remix_key(title)
     if not want:
         return None
     try:
@@ -519,7 +543,8 @@ def _song_present_for_artist(music_dir: str, artist: str, title: str) -> str | N
                 ext = os.path.splitext(name)[1].lower()
                 if ext not in config.AUDIO_EXTENSIONS:
                     continue
-                if _title_key(_extract_title_from_filename(name)) == want:
+                candidate = _extract_title_from_filename(name)
+                if _remix_key(candidate) == remix and _title_key(candidate) == want:
                     return os.path.join(album_path, name)
     except OSError:
         pass
@@ -786,7 +811,7 @@ def import_downloads() -> "tuple[list[tuple[str, str, str, str, str, str]], list
             # was ACTUALLY filed in (time + source + artist/title). This way the
             # daily summary does not have to guess via mtime/title - charts-import
             # knows exactly here what came in and from which source.
-            _append_import_log(source, artist, title)
+            _append_import_log(source, artist, title, _youtube_import_mode(m))
             # UPPERCASE name that Deezer could not resolve reliably (alias
             # artist / title misnamed by FLASHBACK): imported anyway (no gap),
             # but flagged for manual review.

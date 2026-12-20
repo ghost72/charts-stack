@@ -23,6 +23,7 @@ from mutagen import File as MutagenFile
 
 from . import config
 from .i18n import t
+from .presence import _remix_key
 
 logger = logging.getLogger(__name__)
 
@@ -119,6 +120,7 @@ class LibraryTrack:
         self.path = path
         self.artist = artist
         self.title = title
+        self.remix_key = _remix_key(title)
         self.is_compilation = is_compilation
         self.genres = genres or []
         self.genre_read_error = genre_read_error
@@ -236,6 +238,7 @@ class Library:
         """
         n_artist = normalize(artist)
         n_title = normalize(title)
+        remix = _remix_key(title)
         n_combined = f"{n_artist} {n_title}".strip()
 
         best: LibraryTrack | None = None
@@ -243,6 +246,8 @@ class Library:
 
         for track in self.tracks:
             if config.IGNORE_COMPILATIONS and track.is_compilation:
+                continue
+            if track.remix_key != remix:
                 continue
 
             title_score = similarity(n_title, track.norm_title)

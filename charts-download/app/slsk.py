@@ -15,6 +15,7 @@ Other formats (FLAC, m4a, ...) are ignored.
 import logging
 import time
 import uuid
+from urllib.parse import quote
 
 import requests
 import slskd_api
@@ -23,7 +24,7 @@ from . import config
 from .i18n import t
 from .matching import (
     artist_in_path, has_excluded_keyword, is_compilation, looks_like_dj_edit,
-    match_score, normalize,
+    match_score, normalize, requested_variant_matches,
 )
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,10 @@ class SlskdError(Exception):
 
 class SlskdSearchRejected(SlskdError):
     """slskd rejected an individual search request."""
+
+
+class SlskdEnqueueUncertain(SlskdError):
+    """The response did not confirm whether the download is already in flight."""
 
 
 def connect() -> "slskd_api.SlskdClient":
@@ -107,22 +112,42 @@ def _run_search(client, query: str) -> str | None:
     Raises SlskdError on a connection/API error (so the caller can tell a real
     non-find from a failure).
     """
-    search_id = str(uuid.uuid1())
-    try:
-        client.searches.search_text(
-            searchText=query,
-            id=search_id,
-            searchTimeout=config.SEARCH_TIMEOUT_MS,
-            minimumResponseFileCount=1,
-        )
-    except requests.HTTPError as e:
-        logger.error(t("download.slsk.search_failed", query=query, error=e))
-        if e.response is not None and e.response.status_code == 400:
-            raise SlskdSearchRejected(str(e)) from e
-        raise SlskdError(str(e)) from e
-    except Exception as e:
-        logger.error(t("download.slsk.search_failed", query=query, error=e))
-        raise SlskdError(str(e)) from e
+    for attempt in range(2):
+        search_id = str(uuid.uuid1())
+        try:
+            client.searches.search_text(
+                searchText=query,
+                id=search_id,
+                searchTimeout=config.SEARCH_TIMEOUT_MS,
+                minimumResponseFileCount=1,
+            )
+            break
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code == 400:
+                logger.error(t("download.slsk.search_failed", query=query, error=e))
+                raise SlskdSearchRejected(str(e)) from e
+            if attempt == 0 and e.response is not None and e.response.status_code == 409:
+                logger.warning(t("download.slsk.search_login_wait", query=query))
+                try:
+                    for check in range(6):
+                        server = client.server.state()
+                        if not isinstance(server, dict) or not isinstance(server.get("isLoggedIn"), bool):
+                            raise ValueError("Invalid slskd server state")
+                        if server["isLoggedIn"]:
+                            break
+                        if check < 5:
+                            time.sleep(2)
+                    else:
+                        raise ValueError("Soulseek login did not recover within 10 seconds")
+                except (requests.RequestException, ValueError) as state_error:
+                    logger.error(t("download.slsk.search_failed", query=query, error=state_error))
+                    raise SlskdError(str(state_error)) from state_error
+                continue
+            logger.error(t("download.slsk.search_failed", query=query, error=e))
+            raise SlskdError(str(e)) from e
+        except Exception as e:
+            logger.error(t("download.slsk.search_failed", query=query, error=e))
+            raise SlskdError(str(e)) from e
 
     if not _wait_for_search_completion(client, search_id, config.SEARCH_WAIT_SECONDS):
         logger.warning(t("download.slsk.search_timeout", query=query, id=search_id))
@@ -140,7 +165,7 @@ def _run_search(client, query: str) -> str | None:
 
 
 def _rank_candidates(responses: list[dict], query_norm: str, require_artist: str = "",
-                     blocked_users: set[str] | None = None):
+                     blocked_users: set[str] | None = None, requested: str = ""):
     """
     Scores all search responses and returns a quality-sorted list of matching
     MP3 candidates (>= MIN_BITRATE).
@@ -181,14 +206,14 @@ def _rank_candidates(responses: list[dict], query_norm: str, require_artist: str
             if bitrate < config.MIN_BITRATE:
                 continue
             filename = f.get("filename", "")
-            # Hard-reject unwanted versions (lyrics, remix, live, acapella, ...)
-            # - we only want original versions.
-            bad = has_excluded_keyword(filename, config.EXCLUDE_KEYWORDS)
+            bad = has_excluded_keyword(filename, config.EXCLUDE_KEYWORDS, requested)
             if bad:
                 logger.debug(t("download.slsk.rejected_keyword", keyword=bad, filename=filename))
                 continue
+            if not requested_variant_matches(filename, requested, config.EXCLUDE_KEYWORDS):
+                continue
             # DJ pool edit (ends in a BPM number)? Discard, we want originals.
-            if looks_like_dj_edit(filename):
+            if looks_like_dj_edit(filename, requested):
                 logger.debug(t("download.slsk.rejected_dj_edit", filename=filename))
                 continue
             # Title-only fallback: artist MUST be in the path (cover guard).
@@ -200,7 +225,7 @@ def _rank_candidates(responses: list[dict], query_norm: str, require_artist: str
             if score < config.MATCH_THRESHOLD:
                 continue
             # 1 = single/album (preferred), 0 = compilation (lower priority).
-            not_compilation = 0 if is_compilation(filename) else 1
+            not_compilation = 0 if is_compilation(filename, requested) else 1
             # With REJECT_COMPILATIONS: do not even allow compilation hits as a
             # candidate. The song then stays "missing" until a real single/album
             # version shows up (no sampler tracks in the library).
@@ -274,7 +299,8 @@ def find_candidates(client, artist: str, title: str,
 
     # Stage 1: artist + title
     responses = _search_and_collect(client, query)
-    ranked = _rank_candidates(responses, query_norm, blocked_users=blocked_users)
+    ranked = _rank_candidates(responses, query_norm, blocked_users=blocked_users,
+                              requested=query)
     if ranked:
         return ranked
 
@@ -282,10 +308,14 @@ def find_candidates(client, artist: str, title: str,
     title_query = title.strip()
     if normalize(title_query) == query_norm:
         return []  # artist was empty/identical, no extra attempt needed
+    if not any(len(term) > 1 and not term.startswith("-")
+               for term in title_query.split(" ")):
+        logger.warning(t("download.slsk.invalid_title_fallback", title=title_query))
+        return []
     logger.info(t("download.slsk.title_only_fallback", title=title_query))
     responses = _search_and_collect(client, title_query)
     return _rank_candidates(responses, query_norm, require_artist=artist,
-                            blocked_users=blocked_users)
+                            blocked_users=blocked_users, requested=query)
 
 
 def find_download(client, artist: str, title: str,
@@ -300,13 +330,31 @@ def find_download(client, artist: str, title: str,
 
 
 def enqueue(client, username: str, file_dict: dict) -> bool:
-    """Triggers the download. Returns True on success."""
+    """Trigger a download, requiring slskd to confirm the requested file."""
     try:
-        return bool(client.transfers.enqueue(username=username, files=[file_dict]))
-    except Exception as e:
+        url = client.transfers.api_url + f"/transfers/downloads/{quote(username, safe='')}"
+        response = client.transfers.session.post(url, json=[file_dict])
+        response.raise_for_status()
+    except requests.RequestException as e:
         logger.error(t("download.slsk.enqueue_failed", user=username,
                        filename=file_dict.get("filename"), error=e))
         return False
+    try:
+        result = response.json()
+    except ValueError as e:
+        raise SlskdEnqueueUncertain(t("download.slsk.enqueue_unconfirmed",
+                                     user=username, filename=file_dict.get("filename"))) from e
+    enqueued = result.get("enqueued") if isinstance(result, dict) else None
+    failed = result.get("failed") if isinstance(result, dict) else None
+    filename = file_dict.get("filename")
+    if (response.status_code == 201 and isinstance(enqueued, list)
+            and len(enqueued) == 1 and isinstance(enqueued[0], dict)
+            and isinstance(failed, list) and not failed
+            and isinstance(filename, str) and filename
+            and enqueued[0].get("filename") == filename):
+        return True
+    raise SlskdEnqueueUncertain(t("download.slsk.enqueue_unconfirmed",
+                                 user=username, filename=file_dict.get("filename")))
 
 
 # slskd transfer states are composite strings, e.g.:

@@ -4,6 +4,9 @@ Globale Song-Zuordnungen aus [charts-config](../charts-config) haben beim
 nächsten Playlist-Abgleich Vorrang; ungültige Ziele fallen auf normales
 Matching zurück.
 
+Der Library-Abgleich unterscheidet in Klammern benannte Remixe vom Original;
+Einzelheiten stehen im [Sync-README](../charts-sync/README.md).
+
 `PUSHOVER_DEVICE_HITPARADE` in der zentralen `.env` enthält die Zielgeräte,
 kommagetrennt. Leer = keine Nachricht, ohne globalen Rückfall.
 Gerätevalidierung muss vor dem Versand erfolgreich sein.

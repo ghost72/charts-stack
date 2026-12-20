@@ -63,22 +63,35 @@ _COMPILATION_MARKERS = [
 ]
 
 
-def is_compilation(path: str) -> bool:
+def is_compilation(path: str, requested: str = "") -> bool:
     """
     Heuristic: True if the file/folder path hints at a compilation/sampler.
-    Checks the ENTIRE path (not just the file name), since the compilation hint
-    is usually in the folder name.
+    Folder markers are checked separately from requested title words.
     """
-    norm = normalize(path.replace("\\", "/"))
-    return any(marker in norm for marker in _COMPILATION_MARKERS)
+    import os
+
+    path = path.replace("\\", "/")
+    norm = normalize(path)
+    if any(marker in norm for marker in _COMPILATION_MARKERS
+           if marker not in ("hits", "best of")):
+        return True
+    requested_norm = normalize(requested)
+    for part in os.path.dirname(path).split("/"):
+        folder = normalize(part)
+        if "best of" in folder and not (
+                requested_norm and requested_norm.endswith(" " + folder)):
+            return True
+        if (re.fullmatch(r"hits(?: \d.*)?", folder)
+                or re.search(r"\b(?:bravo(?: the)?|club|current) hits\b", folder)):
+            return True
+    base = normalize(os.path.basename(path))
+    return base.count("best of") > requested_norm.count("best of")
 
 
 # Keywords that hint at an unwanted version: YouTube rips ("lyrics", "audio",
 # "video"), bootlegs/edits (acapella, remix, mashup), live/karaoke/cover
-# versions etc. Lidarr/Navidrome does not want such files - they are discarded
-# entirely no matter how well the title matches.
-# Checked against the normalized file name (normalize strips parentheses, so
-# the markers are listed here without parentheses).
+# versions etc. Extra occurrences not present in the requested artist/title
+# are discarded regardless of match score. Checks use the raw file name.
 DEFAULT_EXCLUDE_KEYWORDS = [
     # YouTube/rip markers
     "lyrics", "lyric video", "official video", "official audio", "music video",
@@ -108,7 +121,7 @@ DEFAULT_EXCLUDE_KEYWORDS = [
 ]
 
 
-def looks_like_dj_edit(filename: str) -> bool:
+def looks_like_dj_edit(filename: str, requested: str = "") -> bool:
     """
     Heuristic for DJ pool edits: the file name ends in a BPM number (70-199),
     e.g. "... Die With A Smile (Uptempo Edit) 124.mp3". Such files are almost
@@ -126,15 +139,21 @@ def looks_like_dj_edit(filename: str) -> bool:
     if not m:
         return False
     n = int(m.group(1))
+    if requested:
+        number = rf"(?<!\d){re.escape(m.group(1))}(?!\d)"
+        if len(re.findall(number, base)) <= len(re.findall(number, requested)):
+            return False
     # Typical BPM range. Years (19xx/20xx) are 4-digit -> not affected. Numbers
     # like "124", "128", "140" are.
     return 70 <= n <= 199
 
 
-def has_excluded_keyword(filename: str, keywords: list[str]) -> str | None:
+def has_excluded_keyword(
+        filename: str, keywords: list[str], requested: str = "") -> str | None:
     """
     Checks whether an exclude keyword appears in the file name.
-    Returns the found keyword (for logging) or None.
+    Returns the found keyword (for logging) or None. Occurrences already
+    present in the requested artist and title do not count as unwanted.
 
     Important: the RAW file name (lowercased) is checked, NOT the one cleaned by
     normalize() - because normalize deliberately removes exactly these markers
@@ -142,15 +161,40 @@ def has_excluded_keyword(filename: str, keywords: list[str]) -> str | None:
     """
     import os
 
-    base = os.path.basename(filename.replace("\\", "/")).lower()
+    base = os.path.basename(filename.replace("\\", "/"))
     # Parens/chars to spaces so "(lyrics)" is found as "lyrics".
-    cleaned = re.sub(r"[^a-z0-9]+", " ", base)
-    cleaned = f" {cleaned} "  # word-boundary protection
+    cleaned = _keyword_text(base)
+    requested_cleaned = _keyword_text(requested)
     for kw in keywords:
-        kw_norm = f" {kw.lower().strip()} "
-        if kw_norm in cleaned:
+        kw_norm = _keyword_text(kw).strip()
+        if not kw_norm:
+            continue
+        pattern = rf"(?<!\S){re.escape(kw_norm)}(?!\S)"
+        if len(re.findall(pattern, cleaned)) > len(re.findall(pattern, requested_cleaned)):
             return kw.strip()
     return None
+
+
+def _keyword_text(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text.lower())
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", " ", text)
+
+
+def requested_variant_matches(filename: str, requested: str, keywords: list[str]) -> bool:
+    """Keep an explicitly named parenthesized or bracketed variant distinct."""
+    import os
+
+    base = os.path.basename(filename.replace("\\", "/"))
+    cleaned = _keyword_text(base)
+    for match in re.finditer(r"\(([^()]*)\)|\[([^\[\]]*)\]", requested):
+        variant = match.group(1) or match.group(2) or ""
+        if not has_excluded_keyword(variant, keywords):
+            continue
+        words = _keyword_text(variant).strip()
+        if not re.search(rf"(?<!\S){re.escape(words)}(?!\S)", cleaned):
+            return False
+    return True
 
 
 def is_excluded_artist(artist: str, excluded: list[str]) -> bool:

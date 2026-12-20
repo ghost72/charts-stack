@@ -13,16 +13,36 @@ cd /volume1/docker-ghost/charts-stack &&
 docker compose up -d --force-recreate --no-deps charts-watchdog
 ```
 
-No rebuild is needed: the watchdog has no custom build image. Stop alerts during
-an intentional prolonged service stop are expected monitoring, not necessarily
-a new fault.
+Build the custom image on the first migration or after Dockerfile changes:
+
+```sh
+docker compose build charts-watchdog &&
+docker compose up -d --force-recreate --no-deps charts-watchdog
+```
+
+Later script or language-file changes only require recreation. Stop alerts
+during an intentional prolonged service stop are expected monitoring, not
+necessarily a new fault.
 
 Silent guard for the charts-stack: watches all containers and sends a Pushover
-message when one fails – and an all-clear when it recovers. No UI, no custom
-image (uses `docker:cli` + a small shell script).
+message when one fails – and an all-clear when it recovers. No UI; the custom
+image adds `curl` and CA certificates to `docker:28-cli`.
 
 Counterpart to [`charts-dashboard`](../charts-dashboard) (status UI to look at);
 the watchdog **actively** notifies you when something is wrong.
+
+## Manual push test
+
+Always explicitly select exactly one registered test device; replace
+`YOUR_TEST_DEVICE` with its device name. Do not send test messages to normal
+alarm recipients or change the production `.env` for this:
+
+```sh
+docker exec -e PUSHOVER_DEVICE=YOUR_TEST_DEVICE charts-watchdog sh -c 'WATCHDOG_LIB_ONLY=1 . /watch.sh; notify "Charts-Test" "Watchdog HTTPS Test"'
+```
+
+The recipient override affects only this test process. Unknown devices never
+fall back to a broadcast; existing device validation remains active.
 
 ---
 
@@ -70,15 +90,27 @@ Pushover** – reporting a Pushover outage through Pushover would be circular. A
 outage or invalid credentials therefore only go to the **container log**, never
 as a push.
 
+HTTPS requests use `curl` with certificate verification. A TLS or CA failure
+is never retried insecurely: the service check reports a connection failure;
+Pushover messages may not be delivered and send failures are logged. HTTP
+connections to internal services such as slskd remain available.
+
 ## Service status errors (third state machine)
 
 On top of the container states and the external services, the watchdog also
 watches whether a service reports an **error** itself: when a service writes
 `status="error"` into its `<service>.json` (the same status files the
 [`charts-dashboard`](../charts-dashboard) reads), you get a Pushover message –
-plus an all-clear once the service reports `ok`/`idle`/`running`/`empty` again.
+plus an all-clear once the service stably reports `ok` or `idle` again.
+`running` and missing or unreadable status values are neutral: an existing
+alarm stays open until a run succeeds or the service reports `idle`.
 This surfaces, for example, a failed chart source or a broken Energy ICY feed
 even while the container itself happily keeps "running".
+When an updated Energy service confirms accepted delivery through
+`error_notification_owner="charts-energy"`, it owns its error/recovery pair;
+Watchdog does not send a second status push. Without that acknowledgement,
+status monitoring remains active. Container and external connection alerts
+are unaffected.
 
 This **third state machine** is purely additive – the container and the
 external-services machines are untouched. It reuses the same debounce/recovery/
@@ -122,8 +154,10 @@ tracebacks. The watchdog does not change permissions. Categories describe the
 reported error, not a proven root cause; a permission error still requires
 checking the user, mounts and permissions.
 Deploy by copying `charts-watchdog/watch.sh` and central `lang/` files, then
-**recreate** the watchdog with the command above. No build or restart of other
-services is needed. Do not deliberately break a production service to test it.
+**recreate** the watchdog with the command above. After the initial image
+build, script or language-file changes need no additional build; other
+services do not need restarting. Do not deliberately break a production service
+to test it.
 
 All visible texts live in `lang/{en,de,fr}.json` (see "Language") – the
 emojis/wording are kept there, the code contains no hardcoded messages.
@@ -131,7 +165,8 @@ emojis/wording are kept there, the code contains no hardcoded messages.
 ## No notification spam
 
 Per problem episode there is guaranteed to be **one** problem message and **one**
-all-clear:
+all-clear while the watchdog retains its state. Its markers are stored in the
+container and start fresh when it is recreated:
 
 - **Debounce:** a problem is only reported once it persists for
   `WATCH_DEBOUNCE_POLLS` polls in a row (against short start/restart blips on
@@ -174,9 +209,16 @@ needed.
 
 Access to the Docker engine does **not** go directly through the socket but
 **read-only** through the `charts-docker-proxy`
-(`DOCKER_HOST=tcp://charts-docker-proxy:2375`). The watchdog therefore runs as an
+(`DOCKER_HOST=unix:///run/docker-proxy/docker.sock`). The watchdog therefore runs as an
 **unprivileged user** (youruser), not as root – only the small proxy touches the
 socket, and it only allows read requests.
+
+The proxy has no network or TCP listener. Only proxy, watchdog and dashboard
+share the socket volume, mounted read-only in the clients. The socket has mode
+`0660` and group `PGID` (default 100). Both clients retain their application
+network for slskd and external checks. Inspect responses may contain secrets;
+both clients remain trusted. Build and test the new proxy image before switching,
+then recreate all three services.
 
 ## Language
 

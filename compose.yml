@@ -38,21 +38,25 @@ services:
   # lich LESENDE Abfragen durch (CONTAINERS, EVENTS, PING, VERSION) - POST ist
   # per Default blockiert, also KEIN Container-Start/-Stop/-exec moeglich.
   # watchdog + dashboard laufen dadurch unprivilegiert als PUID:PGID (nicht root)
-  # und reden nur ueber tcp://charts-docker-proxy:2375 - kein eigener Socket-Mount,
-  # kein root. Minimale Angriffsflaeche (keine App-Logik im Proxy).
+  # They share only the proxy's filtered Unix socket, never the engine socket.
+  # No TCP listener or container network: access does not rely on host filtering.
   charts-docker-proxy:
-    image: tecnativa/docker-socket-proxy:0.3.0
+    build: ./charts-docker-proxy
+    image: charts-docker-proxy:latest
     container_name: charts-docker-proxy
     restart: unless-stopped
+    network_mode: none
     environment:
       - CONTAINERS=1        # Container auflisten/inspizieren (nur GET)
       - EVENTS=1            # Default an
       - PING=1             # Default an
       - VERSION=1          # Default an
       - POST=0             # KEINE schreibenden Aktionen (read-only)
+      - SOCKET_GID=${PGID:-100}
       - TZ=${TZ:-Europe/Zurich}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - docker-proxy-socket:/run/docker-proxy
 
   # ── slskd ─ Soulseek-Client / Download-Engine ────────────────────────────
   slskd:
@@ -327,6 +331,12 @@ services:
       - SEARCH_TIMEOUT_MS=${SEARCH_TIMEOUT_MS:-15000}
       - SEARCH_WAIT_SECONDS=${SEARCH_WAIT_SECONDS:-25}
       - SEARCH_COOLDOWN_HOURS=${SEARCH_COOLDOWN_HOURS:-6}
+      - YOUTUBE_FALLBACK=${YOUTUBE_FALLBACK:-0}
+      - YOUTUBE_MAX_DURATION_SECONDS=${YOUTUBE_MAX_DURATION_SECONDS:-900}
+      - DOWNLOADS_DIR=/downloads
+      - MIN_DURATION_SECONDS=${MIN_DURATION_SECONDS:-90}
+      - CUTOFF_TOLERANCE_KHZ=${CUTOFF_TOLERANCE_KHZ:-2.0}
+      - REJECT_KEYWORDS=${REJECT_KEYWORDS:-}
       - INTERVAL_MINUTES=${DOWNLOAD_INTERVAL_MINUTES:-60}
       - RUN_ON_START=${RUN_ON_START:-1}
       - STATUS_DIR=/charts/.charts-status
@@ -345,6 +355,7 @@ services:
     volumes:
       - ./state:/charts
       - ${MUSIC_ROOT:-/volume2/music}:/music:ro
+      - ${MUSIC_ROOT:-/volume2/music}/Charts:/downloads
       - ./scripts/state_guard.sh:/state-guard.sh:ro
       # Zentrale Sprachdateien (en/de/fr), geteilt ueber ALLE Dienste wie die
       # .env. Read-only nach /lang gemountet; der i18n-Loader liest sie dort.
@@ -626,6 +637,7 @@ services:
       - SEARCH_WAIT_SECONDS=${SEARCH_WAIT_SECONDS:-25}
       - INTERVAL_MINUTES=${UPGRADE_INTERVAL_MINUTES:-1440}
       - RUN_ON_START=${RUN_ON_START:-1}
+      - UPGRADE_SOUND_CHECK_ENABLED=${UPGRADE_SOUND_CHECK_ENABLED:-0}
       - STATE_FILE=${UPGRADE_STATE_FILE:-/charts/.charts-upgrade-state.json}
       # Fest auf den /charts-Mount dieses Dienstes (siehe charts-download).
       - MANIFEST_FILE=/charts/.charts-manifest.json
@@ -716,15 +728,16 @@ services:
   # ── charts-watchdog ─ Zustands-Monitoring + Pushover-Alarm ───────────────
   # Ueberwacht ALLE Container des Stacks ueber die Docker-Engine und schickt
   # eine Pushover-Meldung, wenn einer unhealthy wird, in einer Neustart-
-  # Schleife haengt oder unerwartet stoppt (und wenn er sich erholt). Braucht
-  # nur den Docker-Socket (read-only) - kein eigenes Image/Build.
+  # Schleife haengt oder unerwartet stoppt (und wenn er sich erholt). Nutzt
+  # den Docker-Proxy und ein eigenes Image mit curl fuer verifiziertes HTTPS.
   charts-watchdog:
     <<: *state-reader
     command: ["/bin/sh", "/watch.sh"]
-    image: docker:28-cli
+    build: ./charts-watchdog
+    image: charts-watchdog:latest
     container_name: charts-watchdog
     restart: unless-stopped
-    # Laeuft unprivilegiert als PUID:PGID (nicht root) - KEIN Socket-Mount.
+    # Unprivileged PUID:PGID; only the filtered proxy socket is mounted.
     # Der Zugriff auf die Docker-Engine geht ausschliesslich read-only ueber
     # den charts-docker-proxy (DOCKER_HOST). Der Watchdog liest nur Zustaende.
     user: "${PUID:-1027}:${PGID:-100}"
@@ -732,7 +745,7 @@ services:
       charts-docker-proxy:
         condition: service_started
     environment:
-      - DOCKER_HOST=tcp://charts-docker-proxy:2375
+      - DOCKER_HOST=unix:///run/docker-proxy/docker.sock
       - WATCH_CONTAINERS=${WATCH_CONTAINERS:-slskd charts-sync charts-hitparade charts-flashback charts-energy charts-download charts-import charts-recommend charts-upgrade charts-songrequest charts-digest charts-watchdog charts-dashboard charts-config}
       - WATCH_INTERVAL_SECONDS=${WATCH_INTERVAL_SECONDS:-30}
       # Entprellung/Erholung/Cooldown - MUESSEN hier durchgereicht werden
@@ -769,6 +782,7 @@ services:
       # Sprache fuer Logs/Pushover/UI (leer = Englisch, de/fr verfuegbar).
       - CHARTS_LANG=${CHARTS_LANG:-}
     volumes:
+      - docker-proxy-socket:/run/docker-proxy:ro
       # Nur das Monitoring-Skript read-only einhaengen (kein Build noetig).
       - ./charts-watchdog/watch.sh:/watch.sh:ro
       # Status-Dir der Dienste read-only (dieselbe Host-Quelle wie Dashboard/
@@ -786,7 +800,7 @@ services:
   # gesund, was wurde zuletzt verarbeitet (exakte Lauf-Statistik aus den
   # .charts-status/-JSONs) und wie voll sind Charts-Share/Quarantaene.
   # Passwortgeschuetzt (eigener Login). Liest Container-Zustaende NUR read-only
-  # ueber den charts-docker-proxy (kein eigener Socket-Mount, kein root).
+  # Through the proxy socket, not the engine socket; no root required.
   charts-dashboard:
     <<: *state-reader
     command: ["python", "-u", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "5057"]
@@ -796,13 +810,13 @@ services:
     restart: unless-stopped
     # Unprivilegiert als PUID:PGID (nicht root). Docker-Zugriff read-only ueber
     # den Proxy (DOCKER_HOST). Die Python-docker-SDK nutzt DOCKER_HOST
-    # automatisch - kein Socket-Mount noetig.
+    # Automatically uses the filtered Unix socket mounted below.
     user: "${PUID:-1027}:${PGID:-100}"
     depends_on:
       charts-docker-proxy:
         condition: service_started
     environment:
-      - DOCKER_HOST=tcp://charts-docker-proxy:2375
+      - DOCKER_HOST=unix:///run/docker-proxy/docker.sock
       - STATUS_DIR=/charts/.charts-status
       - CHARTS_DIR=/charts
       - DOWNLOADS_DIR=/downloads
@@ -843,6 +857,7 @@ services:
     ports:
       - "${DASHBOARD_PORT:-5057}:5057"
     volumes:
+      - docker-proxy-socket:/run/docker-proxy:ro
       - ./state:/charts:ro
       - ./scripts/state_guard.sh:/state-guard.sh:ro
       - ${MUSIC_ROOT:-/volume2/music}/Charts:/downloads:ro
@@ -867,6 +882,7 @@ services:
     user: "${PUID:-1027}:${PGID:-100}"
     environment:
       - STATUS_DIR=/charts/.charts-status
+      - UPGRADE_SOUND_CHECK_ENABLED=${UPGRADE_SOUND_CHECK_ENABLED:-0}
       - ARTIST_DATA_DIR=/charts
       - MISSING_FILES=${MISSING_FILES:-/charts/missing.txt}
       - DOWNLOAD_STATE_FILE=${DOWNLOAD_STATE_FILE:-/charts/.charts-download-state.json}
@@ -929,3 +945,6 @@ services:
       - ./.env-backups:/config/.env-backups:rw
     env_file:
       - .env
+
+volumes:
+  docker-proxy-socket:

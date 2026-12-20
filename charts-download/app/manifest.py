@@ -39,26 +39,35 @@ from .i18n import t
 logger = logging.getLogger(__name__)
 
 
-def _load(path: str) -> dict:
+def _load(path: str, *, strict: bool = False) -> dict:
     try:
         with open(path, "r", encoding="utf-8") as fh:
             data = json.load(fh)
         if isinstance(data, dict) and "entries" in data:
+            if strict and not isinstance(data["entries"], dict):
+                raise OSError("Invalid manifest entries")
             return data
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        if strict:
+            raise OSError("Invalid manifest structure")
+    except FileNotFoundError:
         pass
+    except (json.JSONDecodeError, OSError) as exc:
+        if strict:
+            raise OSError(f"Cannot read manifest: {exc}") from exc
     return {"entries": {}}
 
 
-def _save(path: str, data: dict) -> None:
+def _save(path: str, data: dict) -> bool:
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)
         os.replace(tmp, path)
+        return True
     except OSError as e:
         logger.error(t("download.manifest.save_failed", error=e))
+        return False
 
 
 def _basename_key(filename: str) -> str:
@@ -67,7 +76,8 @@ def _basename_key(filename: str) -> str:
     return base.lower()
 
 
-def record(filename: str, artist: str, title: str, sources=None) -> None:
+def record(filename: str, artist: str, title: str, sources=None,
+           *, youtube_id: str = "") -> bool:
     """
     Record the clean chart metadata for the downloaded file. Album is set to
     the title (chart songs are singles) so charts-import does not fall back to
@@ -95,7 +105,7 @@ def record(filename: str, artist: str, title: str, sources=None) -> None:
                 cleaned.append(s)
         sources = cleaned
 
-    data = _load(config.MANIFEST_FILE)
+    data = _load(config.MANIFEST_FILE, strict=bool(youtube_id))
     entry = {
         "artist": artist,
         "title": title,
@@ -104,5 +114,8 @@ def record(filename: str, artist: str, title: str, sources=None) -> None:
     if sources:
         entry["sources"] = list(sources)
         entry["source"] = sources[0]  # primary label, backward-compat
+    if youtube_id:
+        entry["youtube_id"] = youtube_id
+        entry["source_url"] = f"https://www.youtube.com/watch?v={youtube_id}"
     data["entries"][_basename_key(filename)] = entry
-    _save(config.MANIFEST_FILE, data)
+    return _save(config.MANIFEST_FILE, data)

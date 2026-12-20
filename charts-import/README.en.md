@@ -2,6 +2,18 @@
 
 # charts-import
 
+Successful YouTube imports additionally record `youtube_mode=manual` or
+`youtube_mode=automatic` in the import log. Classification uses manifest
+sources and the automatic fallback's stored video ID, not filenames or audio
+bitrate. The existing `source` field and playlist origins remain unchanged.
+The daily Digest uses this marker for separate totals; failed or quarantined
+files do not receive a successful import entry. Manual `accept_anyway=True`
+and all quality checks remain unchanged.
+
+Duplicate checks distinguish explicitly bracketed remixes from the original
+and from other remixes. Other spellings are not reliably covered; configured
+quarantine filters remain unchanged.
+
 Lidarr integration loads the artist inventory once per import batch. New
 artists require an exact normalized name match, never an arbitrary first lookup
 result. An existing `foreignArtistId` is reused, not added again. Joint credits

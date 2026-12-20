@@ -27,7 +27,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import (blocklist, config, deezer, i18n, library, manifest, quality,
-               slsk, status, youtube)
+               slsk, status, youtube, youtube_health)
 from .i18n import t
 
 logging.basicConfig(
@@ -874,9 +874,14 @@ async def api_youtube_fetch(request: Request, url: str = Form("")):
         # Network, extractor change, unavailable video: recoverable - the user
         # can still type artist/title and submit (the download re-resolves).
         logger.warning(t("songrequest.request.yt_fetch_failed", error=e))
+        outcome = youtube_health.error_outcome(e)
+        youtube_health.record("fetch", outcome)
         return JSONResponse(status_code=502,
-                            content={"ok": False, "error": t("songrequest.ui.yt_fetch_failed")})
+                            content={"ok": False, "error": t(
+                                "songrequest.ui.yt_verification" if outcome == "verification"
+                                else "songrequest.ui.yt_fetch_failed")})
 
+    youtube_health.record("fetch", "ok")
     artist, title = youtube.suggest_artist_title(info)
     logger.info(t("songrequest.request.yt_fetched", artist=artist, title=title))
     return JSONResponse(content={"ok": True, "artist": artist, "title": title})
@@ -934,15 +939,21 @@ async def api_youtube(request: Request, url: str = Form(""),
         staged = await run_in_threadpool(youtube.download_audio, url, _STAGING_DIR)
     except OSError as e:
         logger.error(t("songrequest.request.yt_download_failed", error=e))
+        youtube_health.record("download", "error")
         return JSONResponse(status_code=500,
                             content={"ok": False, "error": t("songrequest.ui.search_failed")})
     except Exception as e:
         # yt_dlp.utils.DownloadError (unavailable/too long/live/no audio) and
         # anything else from the downloader: recoverable, localized error.
         logger.warning(t("songrequest.request.yt_download_failed", error=e))
+        outcome = youtube_health.error_outcome(e)
+        youtube_health.record("download", outcome)
         return JSONResponse(status_code=502,
-                            content={"ok": False, "error": t("songrequest.ui.yt_download_failed")})
+                            content={"ok": False, "error": t(
+                                "songrequest.ui.yt_verification" if outcome == "verification"
+                                else "songrequest.ui.yt_download_failed")})
 
+    youtube_health.record("download", "ok")
     # File it: source="youtube", accept_anyway=True (deliberate quality accept).
     fname = _promote_upload(staged, artist, title,
                             is_upgrade=bool(existing), notify_device=notify_device,

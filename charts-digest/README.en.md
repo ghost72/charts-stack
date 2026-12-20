@@ -23,7 +23,8 @@ charts-digest  ──reads log, filters to 24 h, groups────────�
 
 1. `charts-import` writes one line to the import log
    (`.charts-imported-log.jsonl` in the state folder) for **every** sorted-in
-   song: `{ts, source, artist, title}`.
+   song: `{ts, source, artist, title}`. Successful YouTube imports also include
+   `youtube_mode` (`manual` or `automatic`).
 2. `charts-digest` waits until the target time (default **09:00**), reads the
    log, filters to the look-back window (default **24 h** = yesterday) and
    groups the songs by source.
@@ -47,6 +48,22 @@ docker exec charts-digest python -m app.main --now
 ```
 
 ## Pushover message layout
+
+When attributable YouTube imports occur in the look-back window, two totals
+precede the song details: **YouTube manual: N** and **YouTube automatic: N**,
+including `0` for the other mode. These count successful imports, not downloads,
+attempts or quarantined files. As before, artist/title pairs are counted once
+within each origin group; mode totals add these group counts.
+Existing origin groups and their counting stay intact.
+Both totals remain visible when song details are shortened.
+
+The updated `charts-import` records the mode from the manifest. Legacy records
+with precisely `source=youtube` remain manual. Older combined sources without
+the mode field are **not** retrospectively classified as automatic: playlist
+and channel names can themselves contain `+youtube`. Update **Import and Digest**
+for complete future totals; Download and Songrequest require no changes.
+Existing logs are not rewritten. Invalid mode fields produce a warning and are
+excluded from the mode totals.
 
 Download, import and digest use identical readable origin labels, such as
 **FLASHBACK FM + Weihnachten-Pop**. This means both lists requested the same
@@ -73,6 +90,8 @@ The legacy technical source `.charts-scene-missing` displays as
 The main `mundart` source keeps its Swiss flag.
 
 The first lines of the message are an **overview** with every source and its song count, largest first, one source per line (e.g. `⚡ Energy · 59`, `🙋 Manually requested · 12`, `📤 Manual upload · 8`; no separator line, a blank line precedes the first source block). Overview layout (same rule in every service): with one item it is omitted (the block below carries the numbers), with two items it is one line joined with ` · `, with three or more it is one item per line. So no source is lost even when the detail list below is shortened. Groups that no longer fit are summarised in the final "… and N more" line instead of being dropped silently. `DIGEST_MAX_PER_SOURCE` keeps its meaning (per-source cap with its own note). The text always fits Pushover's 1024-character limit (measured the way Pushover receives it, HTML-escaped). If the list is too long, it is cut only between whole entries and closes with one explicit "… and N more" line; the header and the overview line are never cut.
+
+If many long origin names make the full overview exceed 360 characters, the compact Digest overview still shows **one origin per line** (emoji and count), rather than squeezing everything into a single line that wraps on a phone.
 
 ## Configuration (central `.env`)
 

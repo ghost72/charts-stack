@@ -23,7 +23,8 @@ charts-digest  ──liest Log, filtert auf 24 h, gruppiert──────┘
 
 1. `charts-import` schreibt bei **jedem** einsortierten Song eine Zeile ins
    Import-Log (`.charts-imported-log.jsonl` im State-Ordner):
-   `{ts, source, artist, title}`.
+   `{ts, source, artist, title}`; erfolgreiche YouTube-Imports erhalten zusätzlich
+   `youtube_mode` (`manual` oder `automatic`).
 2. `charts-digest` wartet bis zum Zielzeitpunkt (Default **09:00**), liest das
    Log, filtert auf das Rückblick-Fenster (Default **24 h** = Vortag) und
    gruppiert die Songs nach Quelle.
@@ -48,6 +49,24 @@ docker exec charts-digest python -m app.main --now
 ```
 
 ## Aufbau der Pushover-Meldung
+
+Sobald im Rückblick-Fenster zugeordnete YouTube-Imports vorkommen, stehen vor
+den Songdetails zwei zusätzliche Summen: **YouTube manuell: N** und
+**YouTube automatisch: N** (auch der jeweils andere Modus mit `0`).
+Gezählt werden erfolgreiche Imports, keine Downloads, Versuche oder
+Quarantänedateien. Wie bisher werden Künstler/Titel innerhalb jeder
+Herkunftsgruppe einmal gezählt; die Modussummen addieren diese Gruppenzahlen.
+Bestehende Herkunftsgruppen und deren Zählweise bleiben erhalten.
+Beide Summen bleiben bei gekürzten Songdetails sichtbar.
+
+Der Modus stammt aus dem Manifest und wird von der aktualisierten
+`charts-import`-Version protokolliert. Alte Einträge mit genau `source=youtube`
+zählen weiterhin als manuell. Bei älteren kombinierten Quellen ohne Modusfeld
+wird **kein** automatischer Modus nachträglich geraten: Playlist-/Kanalnamen
+können selbst `+youtube` enthalten. Daher für vollständige zukünftige Summen
+**Import und Digest** aktualisieren; Download und Songrequest bleiben unverändert.
+Bestehende Protokolle werden nicht umgeschrieben. Ungültige Modusfelder erzeugen
+eine Warnung und werden nicht in den Modussummen gezählt.
 
 Download, Import und Tagesbericht verwenden dieselben lesbaren Herkunftslabels,
 etwa **FLASHBACK FM + Weihnachten-Pop**. Das bedeutet: derselbe Song wurde von
@@ -75,6 +94,8 @@ lesbare Bezeichnung **🎸 Szenen-Tophits**, ohne eine unbekannte Zuordnung
 nachträglich zu erfinden. Die Hauptquelle `mundart` behält ihre Schweizer Flagge.
 
 Die ersten Zeilen der Meldung sind eine **Übersicht** mit jeder Quelle und ihrer Song-Anzahl, größte zuerst, eine Quelle pro Zeile (z. B. `⚡ Energy · 59`, `🙋 Manuell angefordert · 12`, `📤 Manuell hochgeladen · 8`; keine Trennlinie, vor dem ersten Quellen-Block steht eine Leerzeile). Layout der Übersicht (in allen Diensten gleich): bei einem Eintrag entfällt sie (der Block darunter trägt die Zahlen), bei zwei Einträgen steht sie in einer Zeile mit ` · `, ab drei Einträgen eine Zeile pro Eintrag. So geht keine Quelle verloren, auch wenn die Detailliste darunter gekürzt wird. Gruppen, die nicht mehr passen, stehen in der Schlusszeile „… und N weitere“ statt stillschweigend zu fehlen. `DIGEST_MAX_PER_SOURCE` behält seine Bedeutung (Limit pro Quelle mit eigenem Hinweis). Der Text hält immer Pushovers 1024-Zeichen-Limit ein (so gemessen, wie Pushover ihn erhält, HTML-escaped). Ist die Liste zu lang, wird nur zwischen ganzen Einträgen gekürzt und mit genau einer Zeile „… und N weitere“ abgeschlossen; Kopfzeile und Übersichtszeile werden nie abgeschnitten.
+
+Wenn viele lange Herkunftsnamen die vollständige Übersicht über 360 Zeichen bringen, zeigt die kompakte Digest-Übersicht weiterhin **eine Quelle pro Zeile** (Emoji und Anzahl). Sie wird nicht zu einer einzigen, auf dem Handy umbrochenen Zeile zusammengedrängt.
 
 ## Konfiguration (zentrale `.env`)
 

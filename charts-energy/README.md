@@ -4,6 +4,10 @@ Globale Song-Zuordnungen aus [charts-config](../charts-config) gelten im OWN-
 und LIBRARY-Abgleich; FEED-Titel werden von charts-sync abgeglichen. Ungültige
 Ziele fallen auf normales Matching zurück.
 
+Beim Library-Abgleich werden ausdrücklich in Klammern benannte Remixe vom
+Original und von anderen Remixen unterschieden. Anders geschriebene Versionen
+werden dadurch nicht zuverlässig erkannt.
+
 Pollt die Schweizer **NRJ / energy.ch**-Webradio-Kanäle auf ihren aktuell
 gespielten Song (über die Icecast-**ICY**-In-Stream-Metadaten auf den
 Infomaniak-Stream-Hosts), sammelt die beobachteten Spins, matcht sie gegen deine
@@ -94,6 +98,28 @@ Worker verarbeitet Library-Abgleich, eigene Playlists und Liveness-Prüfungen
 nacheinander. Während er arbeitet, wird kein weiterer Auftrag eingereiht.
 Polling läuft weiter; seine ICY-Netzwerkaufrufe können es weiterhin verzögern,
 ein langer Library-Scan oder MusicBrainz-Abruf dagegen nicht mehr.
+Ein leerer erster `StreamTitle` löst für jeden aktiven Kanal bei Bedarf einen
+separaten Hintergrundabruf aus; höchstens ein solcher Abruf pro Kanal läuft
+gleichzeitig. Er wartet etwa fünf Minuten auf einen späteren Titel (ein
+laufender Lesevorgang kann bis zum Lese-Timeout länger dauern) und hält
+die übrigen Kanäle nicht auf. Das verbraucht währenddessen Stream-Bandbreite.
+Der Polling-Thread übernimmt das Ergebnis beim nächsten Poll und bleibt der
+einzige Schreiber für State und Feeds.
+Auch ein Metadatenblock ohne Titel startet den begrenzten Hintergrundabruf.
+Ein Titel mit einem eindeutigen Sendezeitpunkt, der mehr als eine Stunde
+zurückliegt, wird nicht als aktuelle Beobachtung gespeichert. Stattdessen
+erscheint eine Warnung im Log; der Hintergrundabruf wartet auf aktuelle Daten.
+Fehlende oder nicht eindeutig lesbare Zeitangaben behalten den bisherigen
+Titel-/Deduplizierungsabgleich. Ein eingefrorener Sender kann lokal nicht
+repariert werden; es werden weder Titel erfunden noch andere Sender zugeordnet.
+
+Quellenfehler werden mit lesbaren Sendernamen, Slugs und dem zuletzt neu
+erfassten Zeitpunkt gemeldet. Eine vom Energy-Dienst erfolgreich versandte
+Fehlermeldung setzt `error_notification_owner` in seinem Status. Der aktuelle
+Watchdog meldet denselben Status dann nicht zusätzlich; Container- und
+Verbindungsalarme bleiben aktiv. Scheitert der Energy-Push, bleibt die
+Watchdog-Statusüberwachung als Rückfallebene aktiv. Beide Dienste müssen
+aktualisiert werden. Die Meldung bleibt auf das Pushover-Limit begrenzt.
 
 Der Worker liest einen State-Snapshot und schreibt keine Feeds zurück. Neu
 beobachtete Library-/OWN-Titel werden erst im nächsten Abgleich berücksichtigt;
@@ -154,16 +180,17 @@ charts-config. Es werden nur tatsächlich beobachtete Radiosongs übernommen.
     eigenständig und werden **nicht** zusammengeführt.
 
 Pro Kanal wird der Infomaniak-Stream mit dem Header `Icy-MetaData: 1` geöffnet,
-**ein** Metadatenblock gelesen und die Verbindung sofort geschlossen. Der
+ein Metadatenblock gelesen und die Verbindung geschlossen. Bei einem leeren
+`StreamTitle` folgt der oben beschriebene begrenzte Hintergrundabruf. Der
 `StreamTitle` wird am **U+02D7 `˗`** (MODIFIER LETTER MINUS SIGN, **nicht** am
 ASCII-Bindestrich) in Artist/Titel getrennt; nur Einträge mit `type=music`
 werden behalten (Werbung/Jingles raus). Entdoppelt wird pro Spin über
 `startedAt`+`plId`. Die ICY-Lese nutzt die Stdlib (`http.client`/`ssl`, normale
 TLS-Prüfung) – **keine** neue Abhängigkeit.
 
-Ein verpasster/leerer Block (zwischen zwei Songs, kein Metadaten-Host) ist ein
-stiller `None` – ein transienter Lesefehler eine einmalige WARN-Zeile, nie ein
-Dienst-Fehler. Höflich: 60–120 s pro Kanal, Verbindung sofort zu.
+Ein verpasster Block (zwischen zwei Songs, kein Metadaten-Host) ist ein
+stiller `None` – ein transienter Lesefehler eine WARN-Zeile. Ein ausbleibender
+Kanal kann nach dem Health-Schwellenwert einen Dienst-Fehler auslösen.
 
 ## Kanäle entdecken
 
@@ -191,6 +218,23 @@ zwischen Datenpaketen. Darum bleibt die Probe auf HTTP-Header begrenzt.
 > ausgelöst, der schon einmal live war und über die Schwelle hinweg weg bleibt.
 
 ## Aufbau der Pushover-Meldung
+
+Der normale Energy-Status wird **höchstens einmal pro 24 Stunden** versendet,
+beim ersten geeigneten Abgleich nach Ablauf des Intervalls, nicht zu einer
+festen Uhrzeit. Der erste Abgleich nach Installation dieser Regel kann sofort
+eine Meldung senden. Der Zeitpunkt eines erfolgreichen Versands wird unter
+`CHARTS_DIR/.charts-energy-notify-time` gespeichert und über Neustarts
+beibehalten. Ein Versand zählt als erfolgreich, wenn Pushover die Nachricht
+für mindestens ein Zielgerät annimmt; Probleme bei anderen Geräten werden
+protokolliert. Ohne erfolgreiche Zustellung wird beim nächsten Abgleich erneut
+versucht. Bei unlesbarem Zeitstempel wird die normale Meldung ausgesetzt und
+ein Fehler protokolliert; kann der Zeitstempel nach einem Versand nicht
+gespeichert werden, gilt die Sperre nur bis zum Neustart im Speicher.
+
+Der Abgleich, die Fehllisten und das Dashboard laufen weiterhin im eingestellten
+Intervall; eine Änderung der Fehlzahl löst keine zusätzliche Statusmeldung aus.
+Fehler- und Wiederherstellungsmeldungen behalten ihre bisherigen eigenen
+Regeln und werden durch diese 24-Stunden-Sperre nicht unterdrückt.
 
 Für direkte OWN-/LIBRARY-Downloadlisten werden die Kanalnamen pro Song als
 `#ENERGY_CHANNELS:`-JSON-Kommentar mitgegeben. LIBRARY behält seine gemeinsame

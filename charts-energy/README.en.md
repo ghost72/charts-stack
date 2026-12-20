@@ -6,6 +6,9 @@ Global song mappings from [charts-config](../charts-config) apply to OWN and
 LIBRARY matching; FEED tracks are matched by charts-sync. Invalid targets fall
 back to normal matching.
 
+Library matching distinguishes explicitly bracketed remixes from the original
+and other remixes; other spellings are not reliably covered.
+
 Set `PUSHOVER_DEVICE_ENERGY` in the central `.env` to comma-separated account
 device names. Empty means no notification; there is no global fallback.
 Device validation must succeed before delivery.
@@ -95,6 +98,25 @@ The polling thread owns state and feeds. One additional worker serializes
 library matching, own playlists and liveness checks. No new job is queued while
 it is busy. Polling continues; its own ICY network requests can still delay it,
 but long library scans and MusicBrainz lookups no longer block it.
+An explicitly empty first `StreamTitle` triggers a separate background read
+for any active channel, with at most one per channel. It waits up to five
+minutes for a later title (an ongoing read can take up to the read timeout
+longer) without holding up other channels, consuming stream
+bandwidth while waiting. The polling thread collects the result on its next
+pass and remains the only writer of state and feeds.
+An empty metadata block also starts the bounded background read. A title with
+an unambiguous broadcast timestamp older than one hour is not saved as a
+current observation: the log warns and the background reader waits for fresh
+data. Missing or ambiguous timestamps retain the existing title/deduplication
+behaviour. A frozen upstream station cannot be repaired locally; titles are
+never invented or taken from a different station.
+
+Source alerts show readable station names, slugs and the last newly recorded
+time. An accepted Energy error push sets `error_notification_owner` in its
+status; the updated Watchdog does not duplicate that status alert. Container
+and connection alerts remain active. If the Energy push fails, Watchdog status
+monitoring remains the fallback. Update both services. Messages stay within
+Pushover's size limit.
 
 The worker reads a state snapshot and never republishes feeds. New Library/OWN
 observations enter the next match pass; feeds are available after the poll.
@@ -153,7 +175,8 @@ collected.
 ## How the data is fetched (no headless browser, no API)
 
 Per channel the Infomaniak stream is opened with the header `Icy-MetaData: 1`,
-**one** metadata block is read and the connection is closed immediately. The
+one metadata block is read and the connection is closed. An empty
+`StreamTitle` triggers the bounded background read described above. The
 `StreamTitle` is split into artist/title on **U+02D7 `˗`** (MODIFIER LETTER
 MINUS SIGN, **not** the ASCII hyphen); only `type=music` entries are kept (ads/
 jingles dropped). Dedupe per spin is by `startedAt`+`plId`. The ICY read uses
@@ -161,8 +184,8 @@ the stdlib (`http.client`/`ssl`, normal TLS verification) – **no** new
 dependency.
 
 A missed/empty block (between two songs, a metadata-less host) is a quiet
-`None`; a transient read error is a single WARN line, never a service error.
-Polite: 60–120 s per channel, close the connection promptly.
+`None`; a transient read error produces a WARN line. A channel that stops
+producing can trigger a service error at the health threshold.
 
 ## Discover channels
 
@@ -189,6 +212,21 @@ therefore remains restricted to HTTP headers.
 > a channel that WAS live and has stayed gone past the threshold.
 
 ## Pushover message layout
+
+The normal Energy status is sent **at most once per 24 hours**, at the first
+eligible match after the interval, not at a fixed time. The first match after
+installing this rule may send immediately. The time of successful delivery is
+stored in `CHARTS_DIR/.charts-energy-notify-time` and survives restarts.
+Delivery counts as successful when Pushover accepts at least one device;
+problems with other devices are logged. If none succeeds, the next match
+retries. An unreadable timestamp suspends normal status notifications and logs
+an error; if saving after delivery fails, the limit remains in memory only until
+restart.
+
+Matching, missing lists and dashboard updates continue at their configured
+interval; a changed missing count does not trigger an extra status message.
+Error and recovery notifications keep their existing separate rules and are
+not suppressed by the 24-hour limit.
 
 Direct OWN/LIBRARY download lists carry per-song channel names in
 `#ENERGY_CHANNELS:` JSON comments. LIBRARY keeps its shared queue, ordering,

@@ -56,12 +56,12 @@ def _escape_html_keep_tags(text: str) -> str:
     return text
 
 
-def send(title: str, message: str) -> None:
-    """Send a Pushover message if configured."""
+def send(title: str, message: str) -> bool:
+    """Send a Pushover message if configured; return whether any device accepted it."""
     if not config.PUSHOVER_ENABLED:
-        return
+        return False
     if not config.PUSHOVER_TOKEN or not config.PUSHOVER_USER:
-        return
+        return False
 
     payload = {
         "token": config.PUSHOVER_TOKEN,
@@ -80,21 +80,22 @@ def send(title: str, message: str) -> None:
     devices = list(dict.fromkeys(d.strip() for d in config.PUSHOVER_DEVICE.split(",") if d.strip()))
     if not devices:
         logger.info(t("notify.devices.empty", title=title))
-        return
+        return False
 
+    sent = False
     try:
         with httpx.Client(timeout=15.0) as client:
             valid = _valid_pushover_devices(client)
             if valid is None:
                 logger.error(t("notify.devices.validation_failed", title=title))
-                return
+                return False
             dropped = [d for d in devices if d not in valid]
             if dropped:
                 logger.warning(t("notify.devices.unknown_skipped", devices=", ".join(dropped)))
             devices = [d for d in devices if d in valid]
             if not devices:
                 logger.error(t("notify.devices.none_valid", devices=", ".join(dropped), title=title))
-                return
+                return False
             for dev in devices:
                 data = dict(payload)
                 if dev:
@@ -102,9 +103,11 @@ def send(title: str, message: str) -> None:
                 resp = client.post("https://api.pushover.net/1/messages.json", data=data)
                 target = dev or t("notify.target.all_devices")
                 if resp.status_code == 200:
+                    sent = True
                     logger.info(t("notify.sent", title=title, target=target))
                 else:
                     logger.error(t("notify.send_failed",
                                    status=resp.status_code, target=target, error=resp.text))
     except (httpx.HTTPError, ValueError) as e:
         logger.error(t("notify.exception", error=e))
+    return sent

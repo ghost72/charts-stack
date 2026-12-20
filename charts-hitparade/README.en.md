@@ -5,6 +5,9 @@
 Global song mappings from [charts-config](../charts-config) take precedence
 on the next playlist match; invalid targets fall back to normal matching.
 
+Library matching distinguishes bracketed remixes from the original; see the
+[Sync README](../charts-sync/README.en.md) for details.
+
 Set `PUSHOVER_DEVICE_HITPARADE` in the central `.env` to comma-separated account
 device names. Empty means no notification; there is no global fallback.
 Device validation must succeed before delivery.

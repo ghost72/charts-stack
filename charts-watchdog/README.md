@@ -2,14 +2,14 @@
 
 Stiller Wächter für den charts-stack: überwacht alle Container und schickt eine
 Pushover-Meldung, wenn einer ausfällt – und eine Entwarnung, wenn er sich wieder
-erholt. Kein UI, kein eigenes Image (nutzt `docker:cli` + ein kleines
-Shell-Skript).
+erholt. Kein UI; das eigene Image erweitert `docker:28-cli` um `curl` und
+CA-Zertifikate.
 
 **Rohe Schlüssel wie `watchdog.notify.recovered_title` im Push?**
 Die Recovery-Texte sind in den zentralen DE/EN/FR-Dateien enthalten. Prüfe den
 tatsächlich gemounteten Stand auf der NAS; ein alter Script-/Sprachdateistand
 ist eine mögliche Ursache, keine anhand eines Screenshots bestätigte Diagnose.
-Kopiere das aktuelle `watch.sh` und `lang/`, dann erstelle den Watchdog neu,
+Kopiere das aktuelle `watch.sh` und die benötigten Sprachdateien, dann erstelle den Watchdog neu,
 damit auch ein per Dateiaustausch aktualisierter Bind-Mount neu geöffnet wird:
 
 ```sh
@@ -17,12 +17,33 @@ cd /volume1/docker-ghost/charts-stack &&
 docker compose up -d --force-recreate --no-deps charts-watchdog
 ```
 
-**Kein Rebuild nötig:** Der Watchdog hat kein eigenes Build-Image. Stop-Meldungen
-während eines absichtlichen längeren Service-Stopps sind erwartetes Monitoring,
-nicht automatisch ein neuer Defekt.
+Bei der ersten Umstellung auf das eigene Image oder nach Änderungen am
+`Dockerfile` muss es zuerst gebaut werden:
+
+```sh
+docker compose build charts-watchdog &&
+docker compose up -d --force-recreate --no-deps charts-watchdog
+```
+
+Spätere reine Skript-/Sprachdateiänderungen benötigen nur das Neuerstellen.
+Stop-Meldungen während eines absichtlichen längeren Service-Stopps sind
+erwartetes Monitoring, nicht automatisch ein neuer Defekt.
 
 Gegenstück zu [`charts-dashboard`](../charts-dashboard) (Status-UI zum
 Nachschauen); der Watchdog meldet sich **aktiv**, wenn etwas nicht stimmt.
+
+## Manueller Push-Test
+
+Immer genau ein registriertes Testgerät explizit setzen; `YOUR_TEST_DEVICE`
+durch dessen Gerätenamen ersetzen. Keine Testmeldung an die normalen
+Alarmempfänger senden und dafür nicht die produktive `.env` ändern:
+
+```sh
+docker exec -e PUSHOVER_DEVICE=YOUR_TEST_DEVICE charts-watchdog sh -c 'WATCHDOG_LIB_ONLY=1 . /watch.sh; notify "Charts-Test" "Watchdog HTTPS Test"'
+```
+
+Die Empfängerüberschreibung gilt nur für diesen Testprozess. Unbekannte Geräte
+werden nicht durch Versand an alle ersetzt; die bestehende Validierung bleibt aktiv.
 
 ---
 
@@ -70,15 +91,29 @@ slskd-Check nicht mit dem slskd-**Container** in die Quere kommt).
 Pushover-Störung per Pushover melden zu wollen wäre zirkulär. Ein Ausfall oder
 ungültige Credentials landen daher **nur im Container-Log**, nie als Push.
 
+HTTPS-Anfragen verwenden `curl` mit Zertifikatsprüfung. Bei einem TLS- oder
+CA-Fehler gibt es keinen ungesicherten Wiederholungsversuch: Der Dienstcheck
+meldet einen Verbindungsfehler; Pushover-Meldungen können ausbleiben und
+Versandfehler stehen im Watchdog-Log. HTTP-Verbindungen zu internen Diensten
+wie slskd bleiben unverändert möglich.
+
 ## Status-Fehler der Dienste (dritte Zustandsmaschine)
 
 Neben den Container-Zuständen und den externen Diensten überwacht der Watchdog
 auch, ob ein Dienst selbst einen **Fehler** meldet: schreibt ein Dienst
 `status="error"` in seine `<dienst>.json` (dieselben Status-Dateien, die auch
 das [`charts-dashboard`](../charts-dashboard) liest), kommt eine Pushover-
-Meldung – und eine Entwarnung, sobald der Dienst wieder `ok`/`idle`/`running`/
-`empty` meldet. So fällt z. B. ein ausgefallener Chart-Source oder eine kaputte
-Energy-ICY-Quelle auf, auch wenn der Container selbst munter „läuft".
+Meldung – und eine Entwarnung, sobald der Dienst wieder stabil `ok` oder `idle`
+meldet. `running` sowie fehlende oder unlesbare Statuswerte gelten weder als
+Fehler noch als Erholung; ein bestehender Alarm bleibt offen, bis ein Lauf
+erfolgreich endet oder der Dienst `idle` meldet. So fällt z. B. ein
+ausgefallener Chart-Source oder eine kaputte Energy-ICY-Quelle auf, auch wenn
+der Container selbst munter „läuft".
+Meldet ein aktualisierter Energy-Dienst nach erfolgreichem Versand
+`error_notification_owner="charts-energy"`, übernimmt er seine Fehler- und
+Entwarnungsmeldung selbst. Der Watchdog erzeugt dafür keinen zweiten
+Status-Push. Ohne diese Bestätigung bleibt die Statusüberwachung aktiv;
+Container- und externe Verbindungsalarme sind davon unabhängig.
 
 Diese **dritte Zustandsmaschine** ist rein additiv – die Container- und die
 Externe-Dienste-Maschine bleiben unberührt. Sie nutzt dieselbe Entprell-/
@@ -125,8 +160,9 @@ Die Kategorie beschreibt den gemeldeten Fehler, nicht automatisch dessen
 Ursache: Bei `Permission denied` müssen Benutzer, Mount und Rechte geprüft werden.
 Zum Übernehmen `charts-watchdog/watch.sh` und die zentralen `lang/`-Dateien
 kopieren und den Watchdog mit dem oben angegebenen Befehl **neu erstellen**.
-Kein Build und kein Neustart der übrigen Dienste nötig. Einen produktiven
-Dienst nicht absichtlich für einen Test beschädigen.
+Nach dem initialen Image-Build ist für reine Skript-/Sprachdateiänderungen
+kein weiterer Build nötig; die übrigen Dienste müssen nicht neu gestartet
+werden. Einen produktiven Dienst nicht absichtlich für einen Test beschädigen.
 
 Alle sichtbaren Texte liegen in `lang/{en,de,fr}.json` (siehe „Sprache") – die
 Emojis/Formulierungen sind dort hinterlegt, der Code enthält keine
@@ -135,7 +171,8 @@ fest verdrahteten Nachrichten.
 ## Kein Melde-Spam
 
 Pro Problem-Episode gibt es garantiert **eine** Problem-Meldung und **eine**
-Entwarnung:
+Entwarnung, solange der Watchdog nicht neu erstellt wird. Seine Marker liegen
+im Container und beginnen nach dem Neuerstellen ohne gespeicherten Zustand:
 
 - **Entprellung:** ein Problem wird erst gemeldet, wenn es `WATCH_DEBOUNCE_POLLS`
   Polls am Stück anhält (gegen kurze Start-/Neustart-Zucker beim Deploy).
@@ -177,9 +214,16 @@ Nachricht.
 
 Der Zugriff auf die Docker-Engine läuft **nicht** direkt über den Socket, sondern
 **read-only** über den `charts-docker-proxy`
-(`DOCKER_HOST=tcp://charts-docker-proxy:2375`). Der Watchdog läuft dadurch als
+(`DOCKER_HOST=unix:///run/docker-proxy/docker.sock`). Der Watchdog läuft dadurch als
 **unprivilegierter User** (youruser), nicht als root – nur der kleine Proxy berührt
 den Socket, und der lässt ausschließlich lesende Abfragen durch.
+
+Der Proxy hat kein Netzwerk und keinen TCP-Listener. Nur Proxy, Watchdog und
+Dashboard teilen das Socket-Volume; die Clients mounten es read-only. Der Socket
+hat Modus `0660` und Gruppe `PGID` (Standard 100). Watchdog und Dashboard behalten
+ihr Anwendungsnetz für slskd und externe Prüfungen. Inspect-Antworten können
+Secrets enthalten; beide Clients bleiben vertrauenswürdig. Vor Umstellung das
+neue Proxy-Image bauen und testen, dann alle drei Dienste gezielt neu erstellen.
 
 ## Sprache
 

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="title">charts-config</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v=config51">
+<link rel="stylesheet" href="/static/style.css?v=config56">
 <script src="/static/genre-playlists.js?v=6"></script>
 </head>
 <body>
@@ -74,34 +74,34 @@
     <div class="finder">
       <!-- Deezer playlist search -->
       <div class="finder-box">
-        <h3 data-i18n="finder.box.deezer_playlist">Deezer-Playlist suchen</h3>
+        <h3 id="dz-pl-heading" data-i18n="finder.box.deezer_playlist">Deezer-Playlist suchen</h3>
         <form id="dz-pl-form">
           <input id="dz-pl-q" data-i18n-ph="finder.ph.deezer_playlist" placeholder="z.B. pop, country, schweiz">
           <button type="submit" data-i18n="finder.btn.search">Suchen</button>
         </form>
-        <div id="dz-pl-results"></div>
+        <div id="dz-pl-results" class="result-scroll" role="region" aria-labelledby="dz-pl-heading" tabindex="0"></div>
       </div>
       <!-- Deezer artist search (for type:artist) -->
       <div class="finder-box">
-        <h3 data-i18n="finder.box.deezer_artist">Deezer-Künstler suchen</h3>
+        <h3 id="dz-ar-heading" data-i18n="finder.box.deezer_artist">Deezer-Künstler suchen</h3>
         <form id="dz-ar-form">
           <input id="dz-ar-q" data-i18n-ph="finder.ph.deezer_artist" placeholder="z.B. Gölä, Polo Hofer, Bligg">
           <button type="submit" data-i18n="finder.btn.search">Suchen</button>
         </form>
-        <div id="dz-ar-results"></div>
+        <div id="dz-ar-results" class="result-scroll" role="region" aria-labelledby="dz-ar-heading" tabindex="0"></div>
       </div>
       <!-- Last.fm tag search (only when a key is set, otherwise grayed out) -->
       <div class="finder-box" id="lf-tag-box">
-        <h3 data-i18n="finder.box.lastfm_tag">Last.fm-Tag prüfen</h3>
+        <h3 id="lf-tag-heading" data-i18n="finder.box.lastfm_tag">Last.fm-Tag prüfen</h3>
         <div id="lf-chips" class="chips"></div>
         <form id="lf-tag-form">
           <input id="lf-tag-q" data-i18n-ph="finder.ph.lastfm_tag" placeholder="z.B. pop, 80s, country">
           <button type="submit" data-i18n="finder.btn.check">Prüfen</button>
         </form>
-        <div id="lf-tag-results"></div>
+        <div id="lf-tag-results" class="result-scroll" role="region" aria-labelledby="lf-tag-heading" tabindex="0"></div>
       </div>
       <div class="finder-box">
-        <h3 data-i18n="finder.box.apple">Apple Music Charts</h3>
+        <h3 id="apple-chart-heading" data-i18n="finder.box.apple">Apple Music Charts</h3>
         <div class="finder-hint" data-i18n="finder.apple.hint"></div>
         <form id="apple-chart-form">
           <label for="apple-country" class="sr-only" data-i18n="finder.apple.country"></label>
@@ -116,21 +116,25 @@
           <input id="apple-limit" type="number" min="1" max="100" value="100" required>
           <button type="submit" data-i18n="finder.btn.check">Prüfen</button>
         </form>
-        <div id="apple-chart-results"></div>
+        <div id="apple-chart-results" class="result-scroll" role="region" aria-labelledby="apple-chart-heading" tabindex="0"></div>
       </div>
       <!-- Deezer genre table (live, daily; fallback static) -->
       <div class="finder-box">
-        <h3 data-i18n="finder.box.deezer_genres">Deezer-Genres</h3>
+        <h3 id="dz-genres-heading" data-i18n="finder.box.deezer_genres">Deezer-Genres</h3>
+        <div class="result-scroll" role="region" aria-labelledby="dz-genres-heading" tabindex="0">
         <table id="dz-genres">
           <thead><tr><th data-i18n="finder.col.id">ID</th><th data-i18n="finder.col.genre">Genre</th></tr></thead>
           <tbody></tbody>
         </table>
+        </div>
       </div>
     </div>
   </div>
 
   <div class="tabpane" data-pane="missing" hidden>
-    <div class="finder finder-full"><div class="finder-box">
+    <div class="finder finder-full">
+    <div class="finder-box">
+      <h3 id="missing-heading" data-i18n="missing.tab">Fehlende Songs</h3>
       <div class="missing-controls">
         <input id="missing-filter" data-i18n-ph="missing.filter" aria-label="Filter">
         <select id="missing-status" aria-label="Status">
@@ -145,10 +149,35 @@
       </div>
       <p id="missing-message" role="status"></p>
       <p id="missing-audio-message" role="status"></p>
-      <div id="missing-results"></div>
-      <h3 data-i18n="missing.saved"></h3>
-      <div id="missing-mappings"></div>
-    </div></div>
+      <div id="missing-results" class="missing-scroll" role="region"
+           aria-labelledby="missing-heading" tabindex="0"></div>
+      <h3 id="missing-mappings-heading" class="missing-subheading" data-i18n="missing.saved"></h3>
+      <div id="missing-mappings" class="missing-scroll" role="region"
+           aria-labelledby="missing-mappings-heading" tabindex="0"></div>
+    </div>
+    <p id="sound-disabled" class="finder-hint" data-i18n="missing.sound_disabled" role="status" hidden></p>
+    <div class="finder-box" id="sound-panel" hidden>
+      <h3 id="sound-heading" data-i18n="missing.sound_title"></h3>
+      <p data-i18n="missing.sound_hint"></p>
+      <p id="sound-message" role="status"></p>
+      <div class="missing-controls">
+        <label for="sound-filter" data-i18n="missing.sound_filter"></label>
+        <select id="sound-filter">
+          <option value="suspects" data-i18n="missing.sound_view_suspects"></option>
+          <option value="checked" data-i18n="missing.sound_view_checked"></option>
+          <option value="pending" data-i18n="missing.sound_view_pending"></option>
+          <option value="errors" data-i18n="missing.sound_view_errors"></option>
+          <option value="unmatched" data-i18n="missing.sound_view_unmatched"></option>
+          <option value="ambiguous" data-i18n="missing.sound_view_ambiguous"></option>
+        </select>
+        <button type="button" id="sound-refresh" data-i18n="missing.refresh"></button>
+      </div>
+      <p id="sound-audio-message" role="status"></p>
+      <p id="sound-cover-message" role="status"></p>
+      <div id="sound-results" class="missing-scroll" role="region"
+           aria-labelledby="sound-heading" tabindex="0"></div>
+    </div>
+    </div>
   </div>
 
   <!-- Pane 2: Energy-Kanäle (hidden until selected). Read-only panel that
@@ -164,7 +193,7 @@
          so it gets its own single full-width box. -->
     <div class="finder finder-full">
       <div class="finder-box">
-        <div id="energy-channels"><div class="muted-txt" data-i18n="energy.loading"></div></div>
+        <div id="energy-channels" class="result-scroll" role="region" aria-labelledby="pane-title" tabindex="0"><div class="muted-txt" data-i18n="energy.loading"></div></div>
       </div>
     </div>
   </div>
@@ -174,7 +203,7 @@
     <div class="finder-hint" data-i18n="artists.run_hint"></div>
     <div class="finder finder-full">
       <div class="finder-box">
-        <h3 data-i18n="artists.search_heading">Deezer-Künstler hinzufügen / verknüpfen</h3>
+        <h3 id="artist-search-heading" data-i18n="artists.search_heading">Deezer-Künstler hinzufügen / verknüpfen</h3>
         <div id="artist-link-target" class="muted-txt"></div>
         <form id="artist-search-form">
           <input id="artist-search-q" autocomplete="off"
@@ -182,7 +211,7 @@
                  placeholder="Künstlername suchen">
           <button type="submit" data-i18n="finder.btn.search">Suchen</button>
         </form>
-        <div id="artist-search-results"></div>
+        <div id="artist-search-results" class="result-scroll" role="region" aria-labelledby="artist-search-heading" tabindex="0"></div>
       </div>
       <div class="finder-box">
         <div class="artist-section-header">
@@ -212,9 +241,9 @@
         </label>
         <p id="artist-scene-playlists-hint" class="artist-section-hint"
            data-i18n="artists.scene_playlists_hint"></p>
-        <h4 data-i18n="artists.scene_downloads"></h4>
+        <h4 id="artist-scene-downloads-heading" data-i18n="artists.scene_downloads"></h4>
         <p class="artist-section-hint" data-i18n="artists.scene_downloads_hint"></p>
-        <div id="artist-scene-downloads"></div>
+        <div id="artist-scene-downloads" class="result-scroll" role="region" aria-labelledby="artist-scene-downloads-heading" tabindex="0"></div>
       </div>
       <div class="finder-box">
         <div class="artist-section-header artist-assignments-header">
@@ -240,13 +269,13 @@
       </div>
       <div class="finder-box">
         <div class="artist-section-header">
-          <h3 data-i18n="artists.playlist_overview"></h3>
+          <h3 id="artist-playlists-heading" data-i18n="artists.playlist_overview"></h3>
           <button type="button" class="btn-sm" id="artist-playlists-refresh"
                   data-i18n="artists.playlist_refresh"></button>
         </div>
         <p class="artist-section-hint" data-i18n="artists.playlist_hint"></p>
         <div id="artist-playlists-status" class="artist-msg" role="status"></div>
-        <div id="artist-playlists"></div>
+        <div id="artist-playlists" class="result-scroll" role="region" aria-labelledby="artist-playlists-heading" tabindex="0"></div>
         <p class="artist-section-hint" data-i18n="artists.general_hint"></p>
       </div>
       <div class="finder-box">
@@ -368,10 +397,10 @@
             <option value="unreadable" data-i18n="tageditor.metadata.filter_unreadable"></option>
           </select>
         </div>
-        <div id="te-missing" class="te-results"></div>
+        <div id="te-missing" class="te-results result-scroll" role="region" aria-labelledby="te-missing-refresh" tabindex="0"></div>
         <input id="te-search" autocomplete="off" data-i18n-ph="tageditor.ph.search"
                placeholder="Search artist or title…">
-        <div id="te-results" class="te-results"></div>
+        <div id="te-results" class="te-results result-scroll" role="region" aria-labelledby="pane-title" tabindex="0"></div>
         <div id="te-hint" class="muted-txt" data-i18n="tageditor.select_hint"></div>
 
         <form id="te-form" class="te-form" hidden>
@@ -565,7 +594,7 @@
     <div class="finder finder-full">
       <div class="finder-box">
         <div class="te-nonmp3" id="te-nonmp3">
-          <div id="te-nonmp3-list" class="te-nonmp3-list"></div>
+          <div id="te-nonmp3-list" class="te-nonmp3-list result-scroll" role="region" aria-labelledby="pane-title" tabindex="0"></div>
         </div>
       </div>
     </div>
@@ -589,7 +618,7 @@
             <button type="button" id="te-trash-empty" class="te-trash-empty-btn"
                     data-i18n="tageditor.trash.empty.btn"></button>
           </div>
-          <div id="te-trash-list" class="te-trash-list"></div>
+          <div id="te-trash-list" class="te-trash-list result-scroll" role="region" aria-labelledby="pane-title" tabindex="0"></div>
         </div>
 
         <!-- Per-file delete confirm (reuses the .te-modal markup). The file's
@@ -1813,7 +1842,7 @@ function renderEnvEditor(data) {
           ? (field.configured ? "\u2022".repeat(12) : t("env.secret_placeholder"))
           : (field.example_value || "");
         const isLong = !field.secret &&
-          (field.type === "json" || currentValue.length > 180);
+          (field.type === "json" || field.key === "REJECT_KEYWORDS" || currentValue.length > 180);
         const choices = !field.secret && Array.isArray(field.choices) ? field.choices : null;
         const retainedChoice = choices && !choices.includes(currentValue);
         const options = choices ? choices.map(value => {
@@ -1838,7 +1867,7 @@ function renderEnvEditor(data) {
           : isLong
           ? `<textarea id="env-${key}" data-env-input data-env-key="${key}" data-secret="false"` +
             ` data-original="${escapedValue}" data-optional="${field.optional}"` +
-            ` data-set="${field.is_set}">${escapedValue}</textarea>`
+            ` data-set="${field.is_set}" placeholder="${esc(placeholder)}">${escapedValue}</textarea>`
           : `<input id="env-${key}" type="${field.secret ? "password" : "text"}" ` +
             `data-env-input data-env-key="${key}" data-secret="${field.secret}"` +
             ` data-original="${escapedValue}" data-optional="${field.optional}"` +
@@ -1883,7 +1912,7 @@ function renderEnvEditor(data) {
       }).join("");
       return `<section class="env-group" data-env-search="${esc(group.name.toLowerCase())}"><div class="env-group-head">` +
         `<h3>${esc(group.name)}</h3><div class="env-doc-links">${links}</div>` +
-        `</div><div class="env-fields">${fields}</div></section>`;
+        `</div><div class="env-fields result-scroll" role="region" aria-label="${esc(group.name)}" tabindex="0">${fields}</div></section>`;
     }).join("");
   }
 
@@ -3244,6 +3273,17 @@ const missingMessage = document.getElementById("missing-message");
 const missingAudioMessage = document.getElementById("missing-audio-message");
 let missingAudio = null;
 let missingAudioButton = null;
+let missingAudioButtonMessage = null;
+let soundCoverObserver = null;
+let soundRequestId = 0;
+
+function setMissingPlayState(button, playing) {
+  const label = t(playing ? "missing.pause" : "missing.play");
+  button.textContent = button.dataset.compact === "true" ? (playing ? "⏸" : "▶") : label;
+  button.setAttribute("aria-label", label);
+  button.setAttribute("aria-pressed", String(playing));
+  button.title = label;
+}
 
 function stopMissingAudio() {
   if (missingAudio) {
@@ -3252,21 +3292,23 @@ function stopMissingAudio() {
     missingAudio.load();
   }
   if (missingAudioButton) {
-    missingAudioButton.textContent = t("missing.play");
-    missingAudioButton.setAttribute("aria-pressed", "false");
+    setMissingPlayState(missingAudioButton, false);
   }
   missingAudioButton = null;
+  missingAudioButtonMessage = null;
 }
 
-function addMissingPlayButton(parent, path) {
+function addMissingPlayButton(parent, path, enabled = missingData.audio_enabled,
+                              message = missingAudioMessage, playable = true, compact = false) {
   if (!path) return;
   const button = missingElement("button", t("missing.play"), parent);
   button.type = "button";
   button.className = "missing-play";
-  button.setAttribute("aria-pressed", "false");
-  if (!missingData.audio_enabled) {
+  button.dataset.compact = String(compact);
+  setMissingPlayState(button, false);
+  if (!enabled || !playable) {
     button.disabled = true;
-    button.title = t("missing.audio_disabled");
+    button.title = t(enabled ? "tageditor.play.mp3only" : "missing.audio_disabled");
     return;
   }
   button.addEventListener("click", async () => {
@@ -3281,27 +3323,29 @@ function addMissingPlayButton(parent, path) {
       missingAudio.addEventListener("ended", stopMissingAudio);
       missingAudio.addEventListener("error", () => {
         if (!missingAudioButton) return;
+        const errorMessage = missingAudioButtonMessage || missingAudioMessage;
         stopMissingAudio();
-        missingAudioMessage.textContent = t("missing.audio_error");
+        errorMessage.textContent = t("missing.audio_error");
       });
     }
-    missingAudioMessage.textContent = "";
+    message.textContent = "";
+    missingAudioButtonMessage = message;
     missingAudioButton = button;
-    button.textContent = t("missing.pause");
-    button.setAttribute("aria-pressed", "true");
+    setMissingPlayState(button, true);
     missingAudio.src = "/api/tageditor/audio?path=" + encodeURIComponent(path);
     try {
       await missingAudio.play();
     } catch (error) {
       if (missingAudioButton === button) {
         stopMissingAudio();
-        missingAudioMessage.textContent = t("missing.audio_error");
+        message.textContent = t("missing.audio_error");
       }
     }
   });
 }
 
 async function loadMissingSongs() {
+  loadSoundCheck();
   missingMessage.textContent = t("missing.loading");
   try {
     const response = await fetch("/api/missing-songs", {cache: "no-store"});
@@ -3315,6 +3359,125 @@ async function loadMissingSongs() {
     renderMissingSongs();
   } catch (error) {
     missingMessage.textContent = error.message || t("missing.error");
+  }
+}
+
+async function loadSoundCheck() {
+  const requestId = ++soundRequestId;
+  const view = document.getElementById("sound-filter").value;
+  const panel = document.getElementById("sound-panel");
+  const disabled = document.getElementById("sound-disabled");
+  const message = document.getElementById("sound-message");
+  const audioMessage = document.getElementById("sound-audio-message");
+  const coverMessage = document.getElementById("sound-cover-message");
+  const results = document.getElementById("sound-results");
+  if (missingAudioButton && results.contains(missingAudioButton)) stopMissingAudio();
+  if (soundCoverObserver) soundCoverObserver.disconnect();
+  coverMessage.textContent = "";
+  audioMessage.textContent = "";
+  results.replaceChildren();
+  try {
+    const url = view === "suspects" ? "/api/sound-check" :
+      "/api/sound-check?view=" + encodeURIComponent(view);
+    const response = await fetch(url, {cache: "no-store"});
+    const data = await response.json();
+    if (requestId !== soundRequestId) return;
+    if (!response.ok) throw new Error(data.error);
+    if (!data.enabled) {
+      panel.hidden = true;
+      disabled.hidden = false;
+      return;
+    }
+    disabled.hidden = true;
+    panel.hidden = false;
+    if (!data.audio_enabled) audioMessage.textContent = t("missing.audio_disabled");
+    const observer = typeof IntersectionObserver === "undefined" ? null :
+      new IntersectionObserver(entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          observer.unobserve(entry.target);
+          loadSoundCover(entry.target, coverMessage);
+        }
+      }, {root: results});
+    soundCoverObserver = observer;
+    message.textContent = t("missing.sound_progress", {checked: data.checked,
+      pending: data.pending, errors: data.errors, date: data.generated_at,
+      unmatched: data.unmatched, ambiguous: data.ambiguous});
+    if (data.details_available === false) {
+      missingElement("p", t("missing.sound_details_unavailable"), results);
+      return;
+    }
+    for (const song of data.songs) {
+      const row = missingElement("div", "", results);
+      if (["pending", "unmatched", "ambiguous"].includes(view)) {
+        row.className = "missing-row";
+        missingElement("strong", song.artist + " - " + song.title, row);
+        if (song.path) missingElement("div", song.path, row);
+        for (const path of song.paths || []) missingElement("div", path, row);
+        continue;
+      }
+      row.className = "missing-row sound-row";
+      const image = missingElement("img", "", row);
+      image.className = "sound-cover";
+      image.src = "/static/cover-placeholder.svg";
+      image.alt = "";
+      image.dataset.path = song.library_path;
+      image.addEventListener("error", () => {
+        coverMessage.textContent = t("missing.sound_cover_unavailable");
+      });
+      if (soundCoverObserver) soundCoverObserver.observe(image);
+      else coverMessage.textContent = t("missing.sound_cover_unavailable");
+      const details = missingElement("div", "", row);
+      details.className = "sound-details";
+      missingElement("strong", song.artist + " - " + song.title, details);
+      const finding = song.error ? t("missing.sound_error") : !song.suspect ?
+        t("missing.sound_checked") : song.confirmed ? t("missing.sound_confirmed") :
+        t("missing.sound_suspect") + " · " + t("missing.sound_band_" + song.band) +
+        (song.peak_count == null ? "" : " · " + t("missing.sound_peak_count",
+          {count: song.peak_count.toLocaleString()}));
+      missingElement("div", song.path, details);
+      missingElement("div", finding, details);
+      const actions = missingElement("div", "", details);
+      actions.className = "sound-actions";
+      addMissingPlayButton(actions, song.library_path, data.audio_enabled, audioMessage,
+                           /\.mp3$/i.test(song.library_path), true);
+      if (song.suspect && !song.error && !song.confirmed) {
+        const button = missingElement("button", t("missing.sound_confirm"), actions);
+        button.type = "button";
+        button.addEventListener("click", async () => {
+          if (!confirm(t("missing.sound_confirm_prompt", {song: song.artist + " - " + song.title}))) return;
+          button.disabled = true;
+          try {
+            const body = new URLSearchParams({path: song.path, signature: song.signature});
+            const response = await fetch("/api/sound-check/confirm", {method: "POST", body});
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || t("missing.sound_unavailable"));
+            await loadSoundCheck();
+          } catch (error) {
+            message.textContent = error.message || t("missing.sound_unavailable");
+            button.disabled = false;
+          }
+        });
+      }
+    }
+    if (!data.songs.length) missingElement("p", t("missing.sound_view_empty"), results);
+  } catch (error) {
+    if (requestId !== soundRequestId) return;
+    panel.hidden = false;
+    disabled.hidden = true;
+    message.textContent = error.message || t("missing.sound_unavailable");
+  }
+}
+
+async function loadSoundCover(image, message) {
+  try {
+    const response = await fetch("/api/tageditor/song?path=" + encodeURIComponent(image.dataset.path),
+                                 {cache: "no-store"});
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || t("missing.sound_cover_unavailable"));
+    if (data.song.cover?.data_url) image.src = data.song.cover.data_url;
+  } catch (error) {
+    message.textContent = t("missing.sound_cover_unavailable");
   }
 }
 
@@ -3415,6 +3578,8 @@ function attachMissingSearch(row, song) {
   });
 }
 document.getElementById("missing-refresh").addEventListener("click", loadMissingSongs);
+document.getElementById("sound-filter").addEventListener("change", loadSoundCheck);
+document.getElementById("sound-refresh").addEventListener("click", loadSoundCheck);
 document.getElementById("missing-filter").addEventListener("input", renderMissingSongs);
 document.getElementById("missing-status").addEventListener("change", renderMissingSongs);
 

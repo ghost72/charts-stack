@@ -4,8 +4,8 @@ ICY in-stream metadata reader and StreamTitle parser (charts-energy core).
 The Energy (energy.ch) channels expose their now-playing track only as Icecast
 ICY in-stream metadata on the Infomaniak stream hosts - there is no usable JSON
 endpoint. This module opens the
-stream with the Icy-MetaData:1 header, reads exactly ONE metadata block, closes
-the connection immediately, and parses the StreamTitle.
+stream with the Icy-MetaData:1 header and parses the StreamTitle. When the
+first title is empty, the caller can start a bounded background read.
 
 Testability: the socket I/O (_read_exact, read_now_playing) is kept thin; the
 pure parser (parse_metadata) and spin_key take plain strings so tests feed
@@ -20,7 +20,10 @@ import http.client
 import logging
 import re
 import ssl
+import time
 import urllib.parse
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
 
 from . import config
 from .i18n import t
@@ -38,6 +41,10 @@ _STREAM_URL_RE = re.compile(r"StreamUrl='(?P<url>.*?)';?")
 
 class IcyReadError(Exception):
     """A transient ICY read failure (connect/TLS/timeout/premature EOF)."""
+
+
+class _IcyWaitExpired(Exception):
+    pass
 
 
 class IcyTrack:
@@ -144,7 +151,7 @@ def parse_metadata(block: str) -> IcyTrack | None:
     )
 
 
-def _read_exact(fp, n: int) -> bytes:
+def _read_exact(fp, n: int, deadline: float | None = None) -> bytes:
     """
     Read exactly n bytes from fp, looping on short reads. Raises IcyReadError on
     premature EOF (so the caller treats it as a transient miss).
@@ -152,7 +159,9 @@ def _read_exact(fp, n: int) -> bytes:
     chunks = []
     remaining = n
     while remaining > 0:
-        chunk = fp.read(remaining)
+        if deadline is not None and time.monotonic() >= deadline:
+            raise _IcyWaitExpired()
+        chunk = fp.read1(remaining) if deadline is not None else fp.read(remaining)
         if not chunk:
             raise IcyReadError(f"premature EOF: wanted {n} bytes, missing {remaining}")
         chunks.append(chunk)
@@ -160,10 +169,23 @@ def _read_exact(fp, n: int) -> bytes:
     return b"".join(chunks)
 
 
-def read_now_playing(slug: str) -> IcyTrack | None:
+def _stale_track(track: IcyTrack) -> bool:
+    if not track.started_at:
+        return False
+    try:
+        started = datetime.fromisoformat(track.started_at)
+    except ValueError:
+        return False
+    if started.tzinfo is None:
+        return False
+    return datetime.now(timezone.utc) - started > timedelta(hours=1)
+
+
+def read_now_playing(slug: str, *, on_empty: Callable[[], None] | None = None,
+                     wait_empty_seconds: int = 0) -> IcyTrack | None:
     """
-    Open the Infomaniak ICY stream for `slug`, read exactly one metadata block,
-    close the connection immediately, and return the parsed IcyTrack or None.
+    Read one ICY metadata block. Optionally signal an empty StreamTitle or wait
+    for a later title on this connection, bounded by wait_empty_seconds.
 
     None means "nothing to record this cycle" (no metadata host / between songs
     / not type=music / no separator) - a quiet, expected miss.
@@ -181,6 +203,7 @@ def read_now_playing(slug: str) -> IcyTrack | None:
         host, timeout=config.ENERGY_READ_TIMEOUT,
         context=ssl.create_default_context(),
     )
+    deadline = time.monotonic() + wait_empty_seconds if wait_empty_seconds else None
     try:
         conn.request("GET", path, headers={
             "Icy-MetaData": "1",
@@ -206,26 +229,42 @@ def read_now_playing(slug: str) -> IcyTrack | None:
             logger.debug(t("energy.icy.no_metaint"))
             return None
 
-        # Read and discard exactly metaint audio bytes.
-        _read_exact(resp, metaint)
-
-        # One length byte; meta_len = length * 16.
-        length_byte = _read_exact(resp, 1)
-        meta_len = length_byte[0] * 16
-        if meta_len == 0:
-            # No metadata in this block (between songs / silence).
+        if metaint <= 0:
+            logger.debug(t("energy.icy.no_metaint"))
             return None
 
-        meta = _read_exact(resp, meta_len)
-        # Strip trailing NUL padding, decode UTF-8 tolerantly so a rare bad byte
-        # never crashes the poll loop.
-        block = meta.rstrip(b"\x00").decode("utf-8", errors="replace")
+        while True:
+            _read_exact(resp, metaint, deadline)
+            meta_len = _read_exact(resp, 1, deadline)[0] * 16
+            if not meta_len:
+                if deadline is None:
+                    if on_empty is not None:
+                        on_empty()
+                    return None
+                continue
+            meta = _read_exact(resp, meta_len, deadline)
+            block = meta.rstrip(b"\x00").decode("utf-8", errors="replace")
+            title_match = _STREAM_TITLE_RE.search(block)
+            if title_match and not title_match.group("title"):
+                if deadline is not None:
+                    continue
+                if on_empty is not None:
+                    on_empty()
+                return None
+            track = parse_metadata(block)
+            if track is not None and _stale_track(track):
+                if deadline is not None:
+                    continue
+                if on_empty is not None:
+                    on_empty()
+                raise IcyReadError(t("energy.icy.stale_title", slug=slug,
+                                     started=track.started_at))
+            return track
+    except _IcyWaitExpired:
+        return None
     except IcyReadError:
         raise
     except (OSError, ssl.SSLError, http.client.HTTPException) as e:
         raise IcyReadError(str(e)) from e
     finally:
-        # Close immediately, before parsing - the socket must not linger.
         conn.close()
-
-    return parse_metadata(block)

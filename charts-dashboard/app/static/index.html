@@ -500,6 +500,36 @@ function render(d) {
   // --- Group 3: helper services (external, not a chart source) ------------
   const helpers = [];
 
+  // These are observations from real requests, not a separate live probe.
+  const ytServices = d.services || {};
+  const ytChecks = [
+    ["youtube-songrequest-fetch", "youtube.manual_metadata"],
+    ["youtube-songrequest-download", "youtube.manual_download"],
+    ["youtube-download-search", "youtube.auto_search"],
+    ["youtube-download-download", "youtube.auto_download"],
+  ];
+  let ytFreshOk = 0, ytFreshError = false, ytObserved = 0;
+  const ytLines = ytChecks.map(([name, label]) => {
+    const record = ytServices[name];
+    const timestamp = record && Date.parse(record.last_run_end);
+    if (!record || !Number.isFinite(timestamp) ||
+        !["ok", "error", "verification"].includes(record.status)) {
+      return t(label) + ": " + t("youtube.unobserved");
+    }
+    ytObserved++;
+    const age = Date.now() - timestamp;
+    const fresh = age >= 0 && age < 86400000;
+    if (fresh && record.status === "ok") ytFreshOk++;
+    if (fresh && record.status !== "ok") ytFreshError = true;
+    const outcome = t("youtube." + record.status);
+    return t(label) + ": " + outcome + " · " +
+      t("youtube.last", {ago: ago(record.last_run_end)}) +
+      (fresh ? "" : " · " + t("youtube.old"));
+  });
+  const ytClass = ytFreshError ? "err" :
+    (ytFreshOk === ytChecks.length ? "ok" : (ytObserved ? "warn" : "muted"));
+  helpers.push(tile(ytClass, t("youtube.title"), ytLines));
+
   // Helper failures use the same connectivity colours as chart sources.
   // A reachable but throttled iTunes response remains a warning.
   const it = ext.itunes || {};

@@ -24,7 +24,7 @@ import os
 import time
 
 from . import (config, manifest, missing, notify, notify_budget, slsk, song_mappings,
-               state, status)
+               state, status, youtube, youtube_health)
 from .i18n import t
 from .source_labels import label_for
 
@@ -80,6 +80,23 @@ def _fairness_source(source: str) -> str:
     return missing.SCENE_SOURCE if source.startswith(missing.SCENE_LABEL_PREFIX) else source
 
 
+def _defer_failed_enqueues(entries: list[tuple[int, str, str, list[str]]],
+                           st: dict, energy_source: str
+                           ) -> list[tuple[int, str, str, list[str]]]:
+    buckets: dict[str, list[tuple[int, str, str, list[str]]]] = {}
+    for entry in entries:
+        source = _fairness_source(entry[3][0])
+        buckets.setdefault(source, []).append(entry)
+    for source, bucket in buckets.items():
+        if source != energy_source:
+            bucket.sort(key=lambda entry: (
+                bool(state.enqueue_failure_order(st, entry[1], entry[2])),
+                state.enqueue_failure_order(st, entry[1], entry[2]),
+            ))
+    ordered = {source: iter(bucket) for source, bucket in buckets.items()}
+    return [next(ordered[_fairness_source(entry[3][0])]) for entry in entries]
+
+
 def _load_entries() -> list[tuple[int, str, str, list[str]]]:
     scene_paths = [path for path in config.MISSING_FILES
                    if missing.source_label(path) == missing.SCENE_SOURCE]
@@ -118,6 +135,9 @@ def run_once() -> dict:
     energy_iter = iter(energy_entries)
     entries = [next(energy_iter) if entry[3][0] == energy_source else entry
                for entry in entries]
+    if not config.DRY_RUN:
+        state.prune_enqueue_failures(st, entries)
+    entries = _defer_failed_enqueues(entries, st, energy_source)
     # Fairness between sources still applies after ordering the Energy queue.
     entries = _interleave_by_source(entries)
 
@@ -146,6 +166,8 @@ def run_once() -> dict:
     searched = 0
     empty_results = 0
     failed_this_run: list[tuple[str, str]] = []
+    youtube_attempted = False
+    youtube_count = 0
 
     skipped_cooldown = 0
     per_source_done: dict[str, int] = {}  # how many searched per source this run
@@ -219,6 +241,30 @@ def run_once() -> dict:
             state.mark_energy_search(st, artist, title)
         if not candidates:
             empty_results += 1
+            if config.YOUTUBE_FALLBACK:
+                youtube_attempted = True
+                logger.info(t("download.youtube.searching", artist=artist, title=title))
+                operation = "search"
+                try:
+                    info = youtube.find_candidate(artist, title, blocked_users)
+                    youtube_health.record(operation, "ok")
+                    if info:
+                        item = (label, f"♪ #{pos} {artist} - {title} (YouTube)")
+                        if config.DRY_RUN:
+                            planned.append(item)
+                            logger.info(t("download.youtube.planned", id=info["id"]))
+                        else:
+                            operation = "download"
+                            fname = youtube.download(info, artist, title, sources, st)
+                            youtube_health.record(operation, "ok")
+                            enqueued.append(item)
+                            youtube_count += 1
+                            logger.info(t("download.youtube.staged", filename=fname))
+                        continue
+                except (youtube.YouTubeError, OSError) as exc:
+                    youtube_health.record(operation, youtube_health.error_outcome(exc))
+                    logger.warning(t("download.youtube.failed", artist=artist,
+                                     title=title, error=exc))
             logger.info(t("download.song.no_match", min=config.MIN_BITRATE,
                           cooldown=config.SEARCH_COOLDOWN_HOURS))
             if not config.DRY_RUN:
@@ -243,8 +289,15 @@ def run_once() -> dict:
         # come from a peer that is currently offline / rejects the upload. Work
         # through the candidates in order until an enqueue succeeds.
         chosen = None  # (username, file_dict, bitrate)
+        uncertain = False
         for cand_user, cand_file, _score in candidates:
-            if slsk.enqueue(client, cand_user, cand_file):
+            try:
+                accepted = slsk.enqueue(client, cand_user, cand_file)
+            except slsk.SlskdEnqueueUncertain as exc:
+                logger.warning("%s", exc)
+                uncertain = True
+                break
+            if accepted:
                 chosen = (cand_user, cand_file, cand_file.get("bitRate", 0))
                 break
             logger.info(t("download.song.provider_no_deliver", user=cand_user))
@@ -255,13 +308,17 @@ def run_once() -> dict:
             logger.info(t("download.song.enqueued", filename=fname, user=username))
             state.mark_requested(st, artist, title, username, fname)
             state.clear_failed(st, artist, title)  # successful hit -> drop cooldown
+            state.clear_enqueue_failure(st, artist, title)
             # Store clean chart metadata for charts-import so the file is tagged
             # and filed correctly (not "Unknown Album").
             manifest.record(fname, artist, title, sources)
             enqueued.append((label, f"♪ #{pos} {artist} - {title} ({bitrate}kbps)"))
         else:
-            logger.warning(t("download.song.no_provider_delivered",
-                             artist=artist, title=title))
+            if not uncertain:
+                logger.warning(t("download.song.no_provider_delivered",
+                                 artist=artist, title=title))
+            if source != energy_source:
+                state.mark_enqueue_failure(st, artist, title)
 
     if skipped_cooldown:
         logger.info(t("download.run.cooldown_skipped", count=skipped_cooldown))
@@ -272,7 +329,7 @@ def run_once() -> dict:
     # unfindable" - revert the cooldowns we just set so the backlog does not sit
     # idle for up to SEARCH_COOLDOWN_HOURS. The next run then retries normally.
     if (not config.DRY_RUN and searched > 0 and empty_results == searched
-            and not enqueued):
+            and not enqueued and not youtube_attempted):
         for a, song_title in failed_this_run:
             state.clear_failed(st, a, song_title)
         logger.warning(t("download.run.all_empty_requeued", count=searched))
@@ -280,7 +337,10 @@ def run_once() -> dict:
     if not config.DRY_RUN:
         state.save(st)
 
-    _summary_and_notify(planned, enqueued, retried_count, retried_songs)
+    if youtube_count:
+        _summary_and_notify(planned, enqueued, retried_count, retried_songs, youtube_count)
+    else:
+        _summary_and_notify(planned, enqueued, retried_count, retried_songs)
     return {
         "enqueued": len(enqueued),
         "planned": len(planned),
@@ -366,7 +426,8 @@ def _group_emoji(label: str) -> str:
 def _summary_and_notify(planned: list[tuple[str, str]],
                         enqueued: list[tuple[str, str]],
                         retried: int,
-                        retried_songs: list[tuple[str, str]]) -> None:
+                        retried_songs: list[tuple[str, str]],
+                        youtube_count: int = 0) -> None:
     """Logs a summary and optionally sends Pushover."""
     if config.DRY_RUN:
         logger.info(t("download.summary.done_dry_run", count=len(planned)))
@@ -376,8 +437,11 @@ def _summary_and_notify(planned: list[tuple[str, str]],
             _notify(t("download.notify.title_dry"), header, planned)
     else:
         parts = []
-        if enqueued:
-            parts.append(t("download.summary.enqueued", count=len(enqueued)))
+        slsk_count = len(enqueued) - youtube_count
+        if slsk_count:
+            parts.append(t("download.summary.enqueued", count=slsk_count))
+        if youtube_count:
+            parts.append(t("download.youtube.summary", count=youtube_count))
         if retried:
             parts.append(t("download.summary.retried", count=retried))
         summary = ", ".join(parts) if parts else t("download.summary.nothing")
@@ -385,8 +449,16 @@ def _summary_and_notify(planned: list[tuple[str, str]],
         if enqueued or retried:
             header = []
             if enqueued:
-                header.append(t("download.notify.enqueued_header", count=len(enqueued)))
-                header.extend(_breakdown_lines(enqueued))
+                if slsk_count:
+                    header.append(t("download.notify.enqueued_header", count=slsk_count))
+                if youtube_count:
+                    if header:
+                        header.append("")
+                    header.append(t("download.youtube.summary", count=youtube_count))
+                breakdown = _breakdown_lines(enqueued)
+                if youtube_count and breakdown:
+                    header.append("")
+                header.extend(breakdown)
             if retried:
                 if header:
                     header.append("")

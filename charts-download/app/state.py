@@ -39,6 +39,32 @@ def prune_energy_search_order(state: dict, entries: list[tuple]) -> None:
         }
 
 
+def enqueue_failure_order(state: dict, artist: str, title: str) -> int:
+    value = state.get("enqueue_failure_order", {}).get(_key(artist, title), 0)
+    return value if isinstance(value, int) and value > 0 else 0
+
+
+def mark_enqueue_failure(state: dict, artist: str, title: str) -> None:
+    orders = state.setdefault("enqueue_failure_order", {})
+    orders[_key(artist, title)] = max(
+        (value for value in orders.values() if isinstance(value, int) and value > 0),
+        default=0,
+    ) + 1
+
+
+def clear_enqueue_failure(state: dict, artist: str, title: str) -> None:
+    state.get("enqueue_failure_order", {}).pop(_key(artist, title), None)
+
+
+def prune_enqueue_failures(state: dict, entries: list[tuple]) -> None:
+    orders = state.get("enqueue_failure_order")
+    if orders is not None:
+        active = {_key(artist, title) for _, artist, title, _ in entries}
+        state["enqueue_failure_order"] = {
+            key: value for key, value in orders.items() if key in active
+        }
+
+
 def load() -> dict:
     """Loads the state. Empty dict if the file is missing/invalid."""
     try:
@@ -53,7 +79,7 @@ def load() -> dict:
     return {"requested": {}, "failed": {}, "blocked_providers": {}}
 
 
-def save(state: dict) -> None:
+def save(state: dict) -> bool:
     """Writes the state atomically."""
     try:
         os.makedirs(os.path.dirname(config.STATE_FILE), exist_ok=True)
@@ -61,8 +87,10 @@ def save(state: dict) -> None:
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(state, fh, ensure_ascii=False, indent=2)
         os.replace(tmp, config.STATE_FILE)
+        return True
     except OSError as e:
         logger.error(t("download.state.save_failed", error=e))
+        return False
 
 
 def already_requested(state: dict, artist: str, title: str) -> bool:

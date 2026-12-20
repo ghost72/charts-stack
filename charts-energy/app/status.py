@@ -109,7 +109,8 @@ def start() -> None:
 
 
 def finish(status: str = "ok", message: str = "",
-           counters: dict | None = None, next_run: str = "") -> None:
+           counters: dict | None = None, next_run: str = "",
+           error_notification_owner: str = "") -> None:
     """
     Mark the end of a run. 'counters' are the counters of THIS run; they are
     additionally summed into 'totals' (cumulative over all runs).
@@ -123,6 +124,7 @@ def finish(status: str = "ok", message: str = "",
         data["last_run_start"] = _run_start_iso or now
     data["last_run_end"] = now
     data["status"] = status
+    data["error_notification_owner"] = error_notification_owner if status == "error" else ""
     data["message"] = message
     data["counters"] = counters or {}
     if status == "ok":

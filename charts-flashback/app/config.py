@@ -154,7 +154,14 @@ HTTP_TIMEOUT = _get_int("HTTP_TIMEOUT", 30)
 HTTP_RETRIES = _get_int("HTTP_RETRIES", 3)
 
 # --- Scheduler ---
-INTERVAL_HOURS = _get_int("FLASHBACK_INTERVAL_HOURS", 2)
+_interval_name = ("INTERVAL_HOURS" if "INTERVAL_HOURS" in os.environ
+                  else "FLASHBACK_INTERVAL_HOURS")
+try:
+    INTERVAL_HOURS = int(os.environ.get(_interval_name, "2"))
+except ValueError:
+    logger.warning(t("flashback.config.interval_invalid", name=_interval_name,
+                     value=os.environ[_interval_name], default=2))
+    INTERVAL_HOURS = 2
 RUN_ON_START = _get_bool("RUN_ON_START", True)
 
 # --- Pushover (optional) ---

@@ -2,6 +2,81 @@
 
 # charts-download
 
+After a search returns HTTP 409, Soulseek login is checked with up to ten
+seconds of waiting plus API response times. Once logged in, the search is
+retried once with a new search ID; further errors abort the run as before. No
+empty result or cooldown is invented for an API failure.
+
+When enqueue fails for every eligible Soulseek provider, the song is deferred
+behind songs in the same source without such a failure. If those fail too,
+the songs rotate across runs. Ordering persists across restarts; a successful
+enqueue or removal from the missing lists clears the marker. Energy retains
+its existing rotation. Limits and quality filters are unchanged. This does
+not repair peer connections or guarantee a full playlist, and an ambiguous
+enqueue failure still does not trigger the YouTube fallback.
+
+slskd 0.26 can return HTTP 201 even when no file was enqueued. The downloader
+therefore checks the response: only confirmation of the requested file with no
+reported failures is saved as a request. An ambiguous response stops further
+provider attempts for that song in the current run because a transfer could
+already be active. A later search is still possible. Existing state entries
+are not automatically released.
+
+## Optional automatic YouTube fallback
+
+Download notifications separate the slsk and YouTube summaries with a blank
+line. YouTube summaries are also separated from the origin overview;
+slsk-only messages remain unchanged. The YouTube count means quality-checked
+and staged for import, not already imported. The existing 1024-character
+limit still applies.
+Actual search and processing attempts report their latest outcome to the
+dashboard. A verification request is an observed YouTube error, not an
+automatically solvable challenge. A successful search does not prove a
+matching release was found or imported.
+
+Set `YOUTUBE_FALLBACK=1` to search YouTube **only after slsk returns no matching
+candidates**, not after connection errors, pending transfers or failed enqueue.
+Default: off. Enable only for content you are permitted to download; an official
+release is not itself download permission.
+
+Up to five results are checked for distributor-supplied, auto-generated music
+on a matching Topic channel. Normalized primary artist/title must match exactly,
+retaining every version word (remix, radio edit, Part 2). Uncertain metadata,
+arbitrary uploads, live streams and unknown durations are rejected. This is
+conservative metadata matching, not an acoustic identity guarantee.
+
+Audio must first be downloaded into private temporary staging to measure its
+quality. **Before publication to charts-import**, it must be readable MP3,
+meet `MIN_BITRATE` (256), `MIN_DURATION_SECONDS` (90), the YouTube duration cap
+(900), match the advertised duration, and pass the importer's FFT frequency
+cutoff algorithm with `CUTOFF_TOLERANCE_KHZ` (2.0). Unmeasurable audio fails
+closed. Transcoding does not improve source quality.
+Import filename rules (`REJECT_KEYWORDS`) are also applied before downloading;
+even an explicitly requested remix is refused if the live import configuration
+forbids it.
+
+Only passing audio is published atomically to `/downloads`. The missing-list
+artist, title and playlist origins are preserved in the manifest, adding
+`youtube` and the video ID/URL. **No `accept_anyway` override** is written;
+normal import/quarantine checks remain active. Manual Songrequest YouTube
+acceptance is unchanged. Rejected video IDs use the existing per-song provider
+block/expiry (`BLOCK_TTL_DAYS`) to avoid repeat downloads.
+Cooldowns, quotas, exclusions, mappings and dry-run remain effective.
+Dry-run only checks metadata, not audio quality, and downloads no audio.
+
+The additional Compose mount writes only `${MUSIC_ROOT}/Charts` (`/downloads`);
+the library remains read-only and existing destinations are never overwritten.
+Copy the changed Dockerfile/requirements, app and Compose files before a
+targeted Download rebuild.
+
+Title-only searches require a non-excluded term with at least two characters.
+Invalid fallback queries such as "1 + 1" are skipped with a warning; the full
+artist/title search remains unchanged.
+
+Search heuristics distinguish requested titles such as "Best Of You" from
+compilation folders. "Bravo The Hits", "Club Hits" and "CURRENT_HITS" in folder
+paths are compilation hints; `REJECT_COMPILATIONS` still controls rejection.
+
 Valid global song mappings from [charts-config](../charts-config) suppress
 new automatic searches even for old missing snapshots; existing transfers are
 not cancelled. The service uses an additional read-only library Compose mount
@@ -153,7 +228,7 @@ prompts charts-sync to run within ~1 minute (resync trigger).
 | Target                 | slskd downloads (`/volume2/music/Charts/`), triggered via the slskd API |
 | slskd connection       | [`slskd-api`](https://pypi.org/project/slskd-api/) (REST API, API key) |
 | Base image             | `python:3.12-slim` |
-| Dependencies           | `httpx`, `slskd-api` |
+| Dependencies           | `httpx`, `slskd-api`, `yt-dlp`, `mutagen`, `numpy`, `ffmpeg` |
 | Format                 | **MP3 ≥ `MIN_BITRATE` only** (default 256 kbps) |
 | Prioritization         | Singles/albums before compilations (compilations can be rejected entirely: `REJECT_COMPILATIONS`) |
 | Amount per run         | max. `MAX_PER_RUN` (default 10) |
@@ -443,7 +518,7 @@ The breakdown is the overview and stays at the top. Overview layout (same rule i
 | `MIN_BITRATE`       | `256` | Minimum MP3 bitrate (kbps). Other formats are ignored. |
 | `MATCH_THRESHOLD`   | `80` | Similarity 0-100 between "Artist Title" and the file name. |
 | `SEARCH_COOLDOWN_HOURS` | `24` | Skip songs searched for without success for this long (without using up a `MAX_PER_RUN` slot). Prevents permanently unfindable songs from blocking every run. `0` = off. |
-| `EXCLUDE_KEYWORDS`  | *(default list)* | Files with these words in the name are discarded (original versions only). Empty = default list, `off`/`none` = filter off, your own comma-separated list replaces the default list. |
+| `EXCLUDE_KEYWORDS`  | *(default list)* | Extra occurrences in file names are rejected; words already requested in the artist/title remain allowed. Empty = default list, `off`/`none` = filter off, a custom list replaces the default. |
 | `EXCLUDE_ARTISTS`   | *(empty)* | Artists to exclude globally (comma-separated). Songs by these artists are **never** downloaded – no matter which chart source. Complements the per-playlist `exclude_artists` in charts-sync. See [Excluding artists globally](#excluding-artists-globally). |
 | `REJECT_COMPILATIONS` | `0` | `1` = **completely reject** compilation/sampler hits (the song stays "missing" until a real single/album version appears). `0` = download a compilation if there is nothing better. See [selection logic](#download-selection-logic). |
 | `REQUIRE_FREE_SLOT` | `1` | Only providers with a free upload slot. |
@@ -493,22 +568,28 @@ into question if **all** conditions are met:
 
 - the format is **MP3** and the bitrate **≥ `MIN_BITRATE`** (default 256),
 - the file is not locked (`isLocked`),
-- the file name contains **no exclusion keyword** (`EXCLUDE_KEYWORDS`, see
-  below) – so only original versions are downloaded,
+- the file name contains no additional exclusion keyword
+  (`EXCLUDE_KEYWORDS`, see below),
 - the provider has a free upload slot (with `REQUIRE_FREE_SLOT=1`),
 - the match score (file name against "Artist Title") is **≥ `MATCH_THRESHOLD`**.
 
-**Exclusion keywords (original versions only).** Files whose name contains one of
-the keywords are discarded completely – regardless of the score. In addition,
-**DJ-pool edits** are discarded whose file name ends in a BPM number
-(e.g. "… (Uptempo Edit) 124.mp3"); four-digit years like "(2024)" are not
-affected. The built-in default list covers, among others: `lyrics`,
+**Exclusion keywords.** Extra keyword occurrences not present in the requested
+artist/title are rejected regardless of score. Explicitly requested remixes
+and title words such as `live` are not rejected solely for that keyword.
+Additional occurrences still trigger the filter. Named bracketed variants with
+an exclusion keyword must also appear in the file name. Other filters and
+similarity checks still apply.
+
+**DJ-pool edits** with an additional trailing BPM number are rejected
+(e.g. "… (Uptempo Edit) 124.mp3"); a number already in the requested title
+such as "99" is not rejected for that reason. Four-digit years like "(2024)"
+are unaffected. The built-in default list covers, among others: `lyrics`,
 `lyric video`, `official video/audio`, `remix`, `mashup`, `bootleg`, `acapella`,
 `instrumental`, `karaoke`, `live`, `cover`, `unplugged`, `sped up`, `slowed`,
 `reverb`, `nightcore`, `8d`, `snippet`, `teaser`, `extended/club/radio mix`,
 `break in`, as well as DJ-pool markers like `intro clean`, `uptempo`,
 `transition`, `hyper remix`. That way lyrics videos, DJ edits, live and trend
-versions are not even downloaded. (Multi-word markers prevent false hits on real
+versions are filtered unless requested. (Multi-word markers prevent false hits on real
 titles like "Clean Bandit" or "Dirty Diana".) Via `EXCLUDE_KEYWORDS` in the
 `.env` you can replace the list (`off`/`none` switches the filter off). The
 detection checks whole words, so that e.g. "The Living End" (`living` ≠ `live`)
@@ -536,9 +617,9 @@ the fastest available. Whether a compilation is accepted in an emergency
 (`REJECT_COMPILATIONS=1`), you control yourself.
 
 > Note: slskd only delivers file paths, no real metadata. The compilation
-> detection is therefore a heuristic based on keywords in the path, not a
-> reliable signal. It can misclassify individual cases, but only changes the
-> priority, never whether a song is downloaded at all.
+> detection is therefore a heuristic, not a reliable signal. `Hits` in a title
+> or album such as "Hits Different" alone is not a sampler marker. Misclassified
+> candidates can be rejected entirely when `REJECT_COMPILATIONS=1`.
 
 ---
 
@@ -665,12 +746,10 @@ etc.), since slskd delivers no metadata.
 See [Excluding artists globally](#excluding-artists-globally).
 
 **Lyrics videos, remixes or live versions are downloaded. How do I prevent that?**
-That is already prevented by default: files with keywords like `lyrics`,
-`remix`, `live`, `acapella`, `sped up` etc. in the name are discarded completely
-(`EXCLUDE_KEYWORDS`). Only original versions are downloaded. If a pattern is
-missing anyway, add it in `EXCLUDE_KEYWORDS`. A song for which only such versions
-exist then stays in the `missing.txt` (deliberately: better no song than a bad
-version).
+Additional keywords such as `lyrics`, `remix`, `live`, `acapella` or `sped up`
+in file names are rejected by default (`EXCLUDE_KEYWORDS`). Words already in
+the requested artist/title remain allowed. Add missing patterns to the list;
+a song with only unrequested variants remains in the missing list.
 
 **Why only MP3 and no FLAC?**
 Configured that way (`MIN_BITRATE=256`, MP3 only). Whoever wants FLAC would have

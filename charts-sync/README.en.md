@@ -6,6 +6,9 @@ Explicit global song mappings from [charts-config](../charts-config) take
 precedence in library matching and enter playlists on the next sync; invalid
 targets fall back to normal matching.
 
+Library matching distinguishes explicitly bracketed remixes from the original
+and from other remixes. Other spellings are not reliably covered.
+
 Automatically keeps a **charts playlist** in Navidrome up to date with the
 current chart hits – based on your **already existing** music collection. By
 default it fetches Deezer's **global Top 100** and **Swiss Top 100** and merges

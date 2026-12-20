@@ -6,6 +6,9 @@ Gültige globale Song-Zuordnungen aus [charts-config](../charts-config)
 gelten beim nächsten Abgleich als vorhanden; ungültige Ziele fallen auf
 normales Matching zurück.
 
+Der Library-Abgleich unterscheidet in Klammern benannte Remixe vom Original;
+Einzelheiten stehen im [Sync-README](../charts-sync/README.md).
+
 **Multi-User-Nachlade-Dienst:** lässt die **gemeinsame Library** aus dem
 **öffentlichen Hörgeschmack mehrerer ListenBrainz-User** wachsen. Der Dienst
 schreibt **keine Playlists** mehr – was noch nicht in der Library liegt, wird

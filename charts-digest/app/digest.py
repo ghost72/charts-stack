@@ -2,8 +2,8 @@
 Collection and grouping logic for the daily summary.
 
 Reads the import log kept by charts-import (JSON Lines, one line per filed
-song: {ts, source, artist, title}), filters to the look-back window
-(default 24 h) and groups by source. In the process it trims the log to
+song: {ts, source, artist, title, optional youtube_mode}), filters to the
+look-back window (default 24 h) and groups by source. In the process it trims the log to
 LOG_RETENTION_DAYS (rewrite compactly) so it does not grow unbounded.
 
 Trustworthy: the data basis is what charts-import actually wrote at import time
@@ -121,6 +121,29 @@ def _dedup(entries: list[dict]) -> list[tuple[str, str]]:
     return out
 
 
+def _youtube_counts(groups: dict[str, list[dict]]) -> tuple[int, int]:
+    manual_total = automatic_total = 0
+    for source, entries in groups.items():
+        manual, automatic = [], []
+        for entry in entries:
+            mode = entry.get("youtube_mode")
+            if "youtube_mode" in entry:
+                if mode not in ("manual", "automatic"):
+                    logger.warning(t("digest.log.invalid_youtube_mode", mode=mode))
+                    continue
+            elif source == "youtube":
+                # Legacy manual imports used precisely this source. Do not
+                # infer automatic imports from '+' inside playlist names.
+                mode = "manual"
+            if mode == "manual":
+                manual.append(entry)
+            elif mode == "automatic":
+                automatic.append(entry)
+        manual_total += len(_dedup(manual))
+        automatic_total += len(_dedup(automatic))
+    return manual_total, automatic_total
+
+
 def _shorten_title(title: str, max_len: int) -> str:
     """Shortens a long title at the END: "start…".
 
@@ -192,9 +215,19 @@ def build_message(groups: dict, total: int) -> "tuple[str, str, int]":
     head = [t("digest.notify.header_period", period_from=yesterday, period_to=today),
             t("digest.notify.header_count", count=unique_total,
               sources=len(per_source))]
-    overview = notify_budget.overview_line(parts, compact)
+    compact_overview = (len(parts) >= 3
+                        and len("\n".join(parts)) > notify_budget.OVERVIEW_MAX)
+    overview = notify_budget.overview_line(
+        parts, compact, sep="\n" if compact_overview else " · ")
     if overview:
         head.extend(["", overview])
+    manual, automatic = _youtube_counts(groups)
+    if manual or automatic:
+        head.extend([
+            "",
+            t("digest.notify.youtube_manual", count=manual),
+            t("digest.notify.youtube_automatic", count=automatic),
+        ])
     footer = ["", t("digest.notify.footer")]
 
     # One block per source. The budget cuts only between whole songs; the

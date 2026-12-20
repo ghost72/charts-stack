@@ -2,6 +2,14 @@
 
 # charts-songrequest
 
+Ungültige Titel-only-Suchen wie „1 + 1“ werden mit Warnung übersprungen:
+Soulseek benötigt einen nicht ausgeschlossenen Begriff mit zwei Zeichen.
+Die vollständige Suche mit Künstler bleibt erhalten.
+
+Die Suchheuristik unterscheidet „Best Of You“ vom Sampler-Hinweis `best of`.
+Ordner wie „Bravo The Hits“, „Club Hits“ und „CURRENT_HITS“ bleiben bei
+aktivem `REJECT_COMPILATIONS` ausgeschlossen.
+
 Kleine **Web-UI**, um einzelne Songs manuell anzufordern: Künstler + Titel
 eingeben → der Song wird in slskd gesucht, das beste **MP3 ≥ 256 kbps** geladen
 und automatisch in die Library einsortiert. Kein Datei-Verschieben, kein
@@ -9,7 +17,16 @@ Terminal – ideal auch von unterwegs (hinter dem Reverse Proxy).
 
 Eingaben und native Dateiauswahl verwenden das dunkle Theme; Tastaturfokus
 bleibt sichtbar. Der Dateiauswahl-Button passt zum vorhandenen violetten Stil.
-Anfrage-, Upload- und YouTube-Abläufe bleiben unverändert.
+Anfrage- und Upload-Abläufe bleiben unverändert.
+
+Verlangt YouTube beim Videodaten-Abruf oder Download eine Bot-Bestätigung,
+zeigt die YouTube-Maske diesen Hinweis statt einer pauschalen Fehlermeldung.
+Der Dienst kann den Bestätigungsdialog nicht anzeigen oder automatisch lösen.
+Die letzten tatsächlichen Abruf- und Download-Ergebnisse werden getrennt für
+das Dashboard gespeichert; sie enthalten weder Video-URLs noch Kontodaten.
+
+Die Library-Prüfung unterscheidet in Klammern benannte Remixe vom Original
+und von anderen Remixen. Andere Schreibweisen sind nicht zuverlässig abgedeckt.
 
 Vierter Dienst der `charts-*`-Familie neben
 [`charts-sync`](../charts-sync), [`charts-download`](../charts-download) und
@@ -28,8 +45,8 @@ laufende Suchdatensätze nicht gelöscht; der Auftrag meldet einen Fehler.
 Web-UI (Künstler + Titel)
       │
       ▼
-charts-songrequest ─► sucht via slskd (gleiche Filter wie charts-download:
-      │                MP3 ≥ 256, keine Remixe/Live/Compilations)
+charts-songrequest ─► sucht via slskd (MP3 ≥ 256, keine ungefragten
+      │                Varianten; Samplerfilter konfigurierbar)
       │             ─► stösst besten Treffer als Download an
       │             ─► schreibt Manifest-Eintrag (source="manuell")
       ▼
@@ -178,7 +195,7 @@ Haupt-README. Nur diesen Dienst neu starten/bauen:
 | `MIN_BITRATE`       | `256` | Minimale MP3-Bitrate. |
 | `MATCH_THRESHOLD`   | `80` | Ähnlichkeit 0-100 zwischen „Artist Titel" und Dateiname. |
 | `REQUIRE_FREE_SLOT` | `1` | Nur Anbieter mit freiem Upload-Slot. |
-| `EXCLUDE_KEYWORDS`  | *(Standardliste)* | Nur Originalversionen (keine Remixe/Live/Lyrics …). `off`/`none` = aus. |
+| `EXCLUDE_KEYWORDS`  | *(Standardliste)* | Zusätzliche, nicht angeforderte Varianten ausschliessen; ausdrücklich gesuchte Titelwörter bleiben erlaubt. `off`/`none` = aus. |
 | `REJECT_COMPILATIONS`| `1` | Sampler/Compilations ablehnen (echte Single/Album-Version bevorzugen). |
 | `MANIFEST_FILE`     | `/charts/.charts-manifest.json` | **Muss dieselbe Datei sein wie bei charts-import/-download.** |
 | `DOWNLOADS_DIR`     | `/downloads` in Compose | Ziel für manuelle Uploads; getrennt vom gemeinsamen State. |
@@ -212,6 +229,6 @@ Haupt-README. Nur diesen Dienst neu starten/bauen:
 - slskd erlaubt **kein** eigenes Download-Zielverzeichnis pro Download
   (offener Feature-Request upstream). Deshalb dieser Weg über das Manifest
   statt eines separaten Ordners.
-- Findet slskd keine passende Version (MP3 ≥ Bitrate, kein Remix/Sampler),
+- Findet slskd keine passende Version (MP3 ≥ Bitrate, Filter beachten),
   meldet die UI „kein Treffer" – dann Schreibweise prüfen oder später erneut.
 - Ergebnisqualität hängt vom Soulseek-Netz ab (wie bei charts-download).

@@ -20,6 +20,14 @@ def _get_bool(name: str, default: bool) -> bool:
     return os.environ.get(name, "1" if default else "0") == "1"
 
 
+def _quality_tolerance() -> float:
+    import math
+    value = float(os.environ.get("CUTOFF_TOLERANCE_KHZ", "2.0"))
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("CUTOFF_TOLERANCE_KHZ must be finite and non-negative")
+    return value
+
+
 # --- slskd API ---
 # Base URL of the slskd instance (usually the container name in the Docker net).
 SLSKD_HOST = os.environ.get("SLSKD_HOST", "http://slskd:5030")
@@ -45,13 +53,37 @@ ENERGY_LIBRARY_MISSING_FILE = os.environ.get(
 # (By choice: only MP3 >= 256; FLAC/other formats are ignored.)
 MIN_BITRATE = _get_int("MIN_BITRATE", 256)
 
+YOUTUBE_FALLBACK = _get_bool("YOUTUBE_FALLBACK", False)
+YOUTUBE_MAX_DURATION_SECONDS = _get_int("YOUTUBE_MAX_DURATION_SECONDS", 900)
+DOWNLOADS_DIR = os.environ.get("DOWNLOADS_DIR", "/downloads")
+MIN_DURATION_SECONDS = _get_int("MIN_DURATION_SECONDS", 90)
+CUTOFF_TOLERANCE_KHZ = _quality_tolerance() if YOUTUBE_FALLBACK else 2.0
+# Same filename gate as charts-import; automatic YouTube has no override.
+_DEFAULT_REJECT_KEYWORDS = [
+    "lyrics", "lyric video", "official video", "official audio", "music video",
+    "visualizer", "video edit",
+    "acapella", "a capella", "instrumental", "karaoke",
+    "remix", "mashup", "bootleg", "flip", "rework", "vip mix",
+    "extended mix", "club mix", "radio mix", "dance mix", "club intro",
+    "live", "cover", "tribute", "unplugged",
+    "sped up", "spedup", "slowed", "reverb", "nightcore", "8d", "8d audio",
+    "snippet", "teaser", "preview", "loop",
+    "break in", "clean short edit", "clean radio edit",
+]
+_reject_kw_env = os.environ.get("REJECT_KEYWORDS", "").strip()
+if _reject_kw_env.lower() in ("off", "none"):
+    REJECT_KEYWORDS = []
+elif _reject_kw_env:
+    REJECT_KEYWORDS = [k.strip() for k in _reject_kw_env.split(",") if k.strip()]
+else:
+    REJECT_KEYWORDS = _DEFAULT_REJECT_KEYWORDS
+
 # Similarity threshold 0-100 for matching search results against
 # "Artist - Title". Higher = stricter. 80 is a good starting point.
 MATCH_THRESHOLD = _get_int("MATCH_THRESHOLD", 80)
 
 # Exclude keywords: files whose name contains one of these words are discarded
-# entirely (only load original versions - no lyrics videos, remixes, live,
-# acapella, sped-up versions etc.).
+# unless the keyword is already present in the requested artist or title.
 #
 # Values in .env / the environment:
 #   - unset OR empty            -> built-in default list (recommended)
