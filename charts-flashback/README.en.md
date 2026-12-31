@@ -2,6 +2,9 @@
 
 # charts-flashback
 
+The global charts-config notification mode can also mute Flashback errors; see
+[stack Pushover settings](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Valid global song mappings from [charts-config](../charts-config) count as
 present for new observations. Old missing snapshots are not rewritten;
 charts-download checks mappings there too. Invalid targets fall back to normal

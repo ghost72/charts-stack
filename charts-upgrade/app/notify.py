@@ -10,6 +10,7 @@ import time
 import httpx
 
 from . import config
+from .notification_mode import service_notifications_enabled
 from .i18n import t
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,8 @@ def _escape_html_keep_tags(text: str) -> str:
 
 
 def send(title: str, message: str) -> bool:
+    if not service_notifications_enabled():
+        return False
     if not config.PUSHOVER_ENABLED:
         return False
     if not config.PUSHOVER_TOKEN or not config.PUSHOVER_USER:

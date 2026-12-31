@@ -2,6 +2,9 @@
 
 # charts-sync
 
+Der globale Benachrichtigungsmodus in charts-config kann auch Sync-Fehler
+stummschalten; siehe [Pushover im Stack](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Explizite globale Song-Zuordnungen aus [charts-config](../charts-config)
 haben Vorrang beim Library-Matching und gelangen beim nächsten Sync in die
 Playlist; ungültige Ziele fallen auf das normale Matching zurück.

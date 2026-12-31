@@ -2,6 +2,9 @@
 
 # charts-flashback
 
+Der globale Benachrichtigungsmodus in charts-config kann auch Flashback-Fehler
+stummschalten; siehe [Pushover im Stack](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Gültige globale Song-Zuordnungen aus [charts-config](../charts-config) zählen
 bei neuen Beobachtungen als vorhanden. Ältere Fehllisten werden nicht
 nachträglich umgeschrieben; charts-download berücksichtigt die Zuordnung auch

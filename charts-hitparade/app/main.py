@@ -24,9 +24,11 @@ import os
 import time
 from datetime import date, datetime
 
-from . import (chart_cache, config, hitparade, library, notify, notify_budget,
-               playlist,
-               presence, song_mappings, status)
+from . import (
+    admin_missing_report, chart_cache, config, hitparade, library, notify,
+    notify_budget, playlist, presence, song_mappings, status,
+    user_notifications,
+)
 from .i18n import t
 
 logging.basicConfig(
@@ -127,6 +129,8 @@ def run_once() -> dict:
                         # Pass through the full missing list (pos, artist,
                         # title) for the Pushover listing (like charts-sync).
                         "missing_songs": missing})
+        if datetime.now().weekday() == config.RUN_WEEKDAY:
+            user_notifications.send_new_entries(chart, day, songs, missing)
 
     # Update the resync chart cache. Merge onto the previous cache so a chart
     # that failed to fetch this run keeps its last good entry (full-file atomic
@@ -424,6 +428,8 @@ def main() -> None:
             status.set_last_fired(date.today().isoformat())
         _clear_hitparade_resync_signal()  # clear a signal set during the run
 
+    admin_missing_report.send_daily()
+
     # Sleep the shorter of the weekly check and the resync probe so a signal is
     # seen within ~HITPARADE_RESYNC_CHECK_SECONDS; keep the existing 30s floor.
     check = max(30, min(config.CHECK_INTERVAL_SECONDS,
@@ -446,6 +452,7 @@ def main() -> None:
     while True:
         time.sleep(check)
         now = datetime.now()
+        admin_missing_report.send_daily(now)
         # Keep next_run current at EVERY check so the dashboard display never
         # shows "overdue" just because the last run was longer ago.
         # set_next_run touches ONLY next_run, not the status - so an

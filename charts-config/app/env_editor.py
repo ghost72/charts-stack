@@ -103,6 +103,7 @@ _PUSHOVER_SERVICES = (
 _PUSHOVER_SUFFIXES = {
     "SYNC": "charts-sync",
     "HITPARADE": "charts-hitparade",
+    "HITPARADE_USERS": "charts-hitparade",
     "DOWNLOAD": "charts-download",
     "IMPORT": "charts-import",
     "RECOMMEND": "charts-recommend",

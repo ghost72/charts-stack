@@ -2,6 +2,9 @@
 
 # charts-upgrade
 
+Der globale Benachrichtigungsmodus in charts-config kann Upgrade-Meldungen
+stummschalten; siehe [Pushover im Stack](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 ## Optionale Klangprüfung
 
 `UPGRADE_SOUND_CHECK_ENABLED=1` aktiviert die getrennte, standardmässig

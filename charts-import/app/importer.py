@@ -592,6 +592,7 @@ def import_downloads() -> "tuple[list[tuple[str, str, str, str, str, str]], list
         upgrade_old_times = None  # (atime, mtime) of the replaced file on upgrade
         old_year = ""        # year tag of the replaced file (upgrade floor)
         old_album = ""       # album tag of the replaced file (upgrade floor)
+        old_track = 0        # positive track number of the replaced file
 
         # Only import songs specifically requested by charts-download
         # (REQUIRE_MANIFEST). The downloads folder often contains whole sampler/
@@ -670,10 +671,11 @@ def import_downloads() -> "tuple[list[tuple[str, str, str, str, str, str]], list
                         upgrade_old_times = (_st.st_atime, _st.st_mtime)
                     except OSError:
                         upgrade_old_times = None
-                # Capture the OLD file's year/album BEFORE it is trashed so the
+                # Capture the OLD file's metadata BEFORE it is trashed so the
                 # re-correction floor below never leaves the replacement worse
-                # than before (Decision 5). Fail-open to ("","").
+                # than before (Decision 5).
                 old_year, old_album = tags.read_existing_year_album(existing)
+                old_track = tags.read_track(existing)
                 if not _trash(existing):
                     continue
                 is_upgrade = True            # skip _unique_target
@@ -751,7 +753,9 @@ def import_downloads() -> "tuple[list[tuple[str, str, str, str, str, str]], list
                 final_album = album
                 if meta.album and not resolve.is_compilation_title(meta.album):
                     final_album = meta.album
-                track = meta.track
+                resolved_track = tags.normalize_track(meta.track)
+                track = (str(meta.track).strip() if resolved_track
+                         else tags.DEFAULT_SINGLE_TRACK)
 
                 # charts-upgrade "never worse" floor (Decision 5): a missed
                 # fresh lookup must not drop the old file's year/album.
@@ -764,6 +768,8 @@ def import_downloads() -> "tuple[list[tuple[str, str, str, str, str, str]], list
                             and not resolve.is_compilation_title(old_album)
                             and old_album.strip().lower() != title.strip().lower()):
                         final_album = old_album
+                    if not resolved_track and old_track > 0:
+                        track = str(old_track)
 
                 # Single write. Pass the import source so a YouTube-sourced
                 # file gets the durable TXXX:CHARTS_SOURCE=youtube marker, which

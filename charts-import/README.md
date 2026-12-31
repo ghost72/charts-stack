@@ -2,6 +2,10 @@
 
 # charts-import
 
+Der globale Benachrichtigungsmodus in charts-config kann Import-Sammel- und
+Fehlermeldungen stummschalten; persönliche Songrequest-Meldungen bleiben
+unabhängig. Siehe [Pushover im Stack](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Erfolgreiche YouTube-Imports erhalten im Import-Log zusätzlich
 `youtube_mode=manual` oder `youtube_mode=automatic`. Die Zuordnung verwendet
 die Manifestquellen und die vom automatischen Fallback gespeicherte Video-ID,
@@ -10,6 +14,15 @@ Playlist-Herkunft bleibt unverändert. Der Tages-Digest zeigt daraus getrennte
 Summen; fehlgeschlagene oder quarantänisierte Dateien erhalten keinen
 erfolgreichen Import-Eintrag. Das manuelle `accept_anyway=True` und alle
 Qualitätsprüfungen bleiben unverändert.
+
+Nach einem erfolgreichen Import stösst charts-import den Hitparaden-Abgleich
+auch dann an, wenn Künstler und Titel nach Normalisierung mit einem Eintrag im
+gespeicherten Hitparaden-Cache übereinstimmen – unabhängig von der Importquelle,
+also auch bei manuell angeforderten YouTube-Songs. Die bisherige Erkennung
+über die Quelle `hitparade` bleibt bestehen. Fehlt der Cache, ist kein
+Cache-Abgleich möglich; andere Schreibweisen als diese Normalisierung werden
+nicht zuverlässig erkannt. Der Abgleich läuft im Hitparaden-Dienst und kann
+bei einer grossen Library mehrere Minuten dauern.
 
 Die Duplikatprüfung unterscheidet in Klammern benannte Remixe vom Original
 und von anderen Remixen. Andere Schreibweisen sind nicht zuverlässig abgedeckt;
@@ -411,11 +424,12 @@ Ermittelt Künstler/Album/Titel in dieser Reihenfolge:
    Jahr/Album/Track-Werte, egal woher die Datei kommt. Kompilations-/
    Sampler-Albumtitel werden über eine titelsichere Heuristik
    (`is_compilation_title`) abgelehnt, sodass eine Single ihr echtes Album oder
-   den Songtitel behält, nie einen „Bravo Hits"-Sampler-Namen. Bei einem
-   **Upgrade** (eine bessere Datei ersetzt eine vorhandene) werden Jahr und Album
-   der alten Datei **vor** dem Verschieben in den Papierkorb erfasst und als
-   „nie schlechter"-Boden genutzt — ein verpasster frischer Lookup lässt die
-   Ersetzung nie mit weniger gefüllten Feldern zurück als vorher. Der Resolver
+   den Songtitel behält, nie einen „Bravo Hits"-Sampler-Namen. Wenn keine
+   gültige Tracknummer aufgelöst wird, erhält die Single die Tracknummer `1`.
+   Bei einem **Upgrade** (eine bessere Datei ersetzt eine vorhandene) werden
+   Jahr, Album und Tracknummer der alten Datei **vor** dem Verschieben in den
+   Papierkorb erfasst und als „nie schlechter"-Boden genutzt — eine vorhandene
+   Tracknummer bleibt erhalten, wenn der frische Lookup keine liefert. Der Resolver
    *löscht* nur ein veraltetes eingebettetes Datum, übernimmt es nie. Alle
    Schreibvorgänge halten die mtime stabil (Navidromes „date added" bleibt).
    Knöpfe: `IMPORT_RESOLVE_ENABLED` (Hauptschalter, Standard an),
@@ -432,10 +446,14 @@ Ermittelt Künstler/Album/Titel in dieser Reihenfolge:
    Metadaten-Nachlauf schließt diese Lücke: er läuft — wie der Import selbst
    (`REQUIRE_MANIFEST`-Prinzip) — **nur über die Manifest-Songs** (die der Stack
    selbst geladen/importiert hat), **nicht** über deine hand-kuratierte Sammlung
-   oder Kompilationen, und füllt **nur die FEHLENDEN** Felder — Release-**Jahr**
+   oder Kompilationen,    und füllt **nur die FEHLENDEN** Felder — Release-**Jahr**
    / echtes **Album** / **Tracknummer** — über denselben Resolver
-   (`app/backfill_metadata.py`). Dateien, die **nicht** im Manifest stehen,
-   werden komplett übersprungen (kein Jahr, kein Album, kein Track). Er ist strikt **konservativ: er überschreibt nie
+   (`app/backfill_metadata.py`). Eine fehlende Tracknummer wird als `1`
+   eingetragen, auch wenn der Resolver keine Nummer liefert; bereits positive
+   Tracknummern bleiben erhalten. Ein schon als erledigt gespeicherter
+   Manifest-Song ohne Tracknummer wird ebenfalls ohne erneute Metadatensuche
+   korrigiert. Dateien, die **nicht** im Manifest stehen, werden komplett
+   übersprungen (kein Jahr, kein Album, kein Track). Er ist strikt **konservativ: er überschreibt nie
    einen vorhandenen Wert** (ein kuratiertes/Lidarr-Album, ein vom Resolver
    gesetztes Jahr, eine positive Tracknummer bleiben unangetastet). Ein `album`
    gilt als *fehlend*, wenn es leer oder `Unknown Album` ist; ein vorhandenes
@@ -474,8 +492,10 @@ Ermittelt Künstler/Album/Titel in dieser Reihenfolge:
    vorhandene Jahre werden nicht ersetzt (YouTube-Ausnahme siehe oben).
    Nach dem Nachlauf veröffentlicht Import einen datierten Prüfstand der
    passenden Manifest-MP3s in `STATUS_DIR/missing-metadata.json`. Gemeldet
-   werden fehlendes Jahr, Album, Tracknummer sowie nicht lesbare Tags. Auch ein
-   Album, das dem Titel entspricht, gilt als Platzhalter. Nicht passende
+   werden fehlendes Jahr, Album, Tracknummer sowie nicht lesbare Tags. Eine
+   fehlende Tracknummer gilt nach dem Backfill als `1` und wird danach nicht
+   mehr als fehlend gemeldet. Auch ein Album, das dem Titel entspricht, gilt
+   als Platzhalter. Nicht passende
    Manifest-Einträge und andere Dateien sind nicht abgedeckt.
 
    **Album-Neukorrektur (Opt-in, `scripts/backfill_metadata.py
@@ -978,7 +998,8 @@ python charts-import/scripts/cleanup_flashback_legacy.py
 **Konservativer Metadaten-Nachlauf über die Manifest-Songs (einmalig).** Füllt
 **nur die fehlenden** Jahr/Album/Track auf den vom Stack geladenen/importierten
 Songs (Manifest; die kuratierte Sammlung bleibt unangetastet) über den Resolver
-und **überschreibt nie** einen vorhandenen Wert (eine Ausnahme: ein
+und **überschreibt nie** einen vorhandenen Wert. Wenn keine Tracknummer
+aufgelöst wird, wird bei fehlender Tracknummer `1` gesetzt (eine Ausnahme: ein
 YouTube-markiertes Jahr wird durch das echte ersetzt). Teilt sich Logik +
 Fortschritts-State mit dem periodischen Durchlauf. Im Container ausführen (dort
 ist `/music` beschreibbar), **immer zuerst `--dry-run`** (der Standard); mit

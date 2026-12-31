@@ -199,14 +199,15 @@ def apply_backfill(path: str, state: FileState, plan: Plan,
       * REPLACE a present youtube-marked year with the resolver's real year and
         clear the marker (FR5.2);
       * fill a missing album with a resolved non-compilation album;
-      * fill a missing track with a confident positive track number.
+      * fill a missing track with a confident positive track number, or 1 when
+        no valid track number is available (these manifest entries are singles).
     Present values are passed through unchanged, so nothing is overwritten.
     Everything is written in ONE mtime-preserving tags.write_tags call. Returns
     a BackfillResult; fail-open (a write error sets error=True, never raises).
     """
     resolved_year = (meta.year or meta.album_year or "").strip()
     resolved_album = (meta.album or "").strip()
-    resolved_track = (meta.track or "").strip()
+    resolved_track = tags.normalize_track(meta.track)
 
     # --- decide the final year ---
     final_year = state.year
@@ -262,11 +263,9 @@ def apply_backfill(path: str, state: FileState, plan: Plan,
     # --- decide the final track ---
     final_track = str(state.track) if state.track > 0 else ""
     track_filled = False
-    if plan.fill_track and resolved_track:
-        head = resolved_track.split("/", 1)[0].strip()
-        if head.isdigit() and int(head) > 0:
-            final_track = head
-            track_filled = True
+    if plan.fill_track:
+        final_track = resolved_track or tags.DEFAULT_SINGLE_TRACK
+        track_filled = True
 
     album_written = album_filled or album_recorrected
     changed = year_filled or year_replaced or album_written or track_filled

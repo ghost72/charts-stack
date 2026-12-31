@@ -454,6 +454,28 @@ def _metadata_pass(music_dir: str) -> dict:
         mtime = _file_mtime(path)
         if not _meta_is_eligible(state, relpath, mtime):
             rec = state.get(relpath)
+            if (isinstance(rec, dict) and rec.get("done")
+                    and rec.get("mtime") == mtime):
+                fstate = backfill_metadata.read_state(path)
+                if (fstate is not None and fstate.artist and fstate.title
+                        and fstate.track <= 0):
+                    plan = backfill_metadata.missing_fields(fstate)
+                    res = backfill_metadata.apply_backfill(
+                        path, fstate, plan, resolve.ResolvedMeta(), dry_run=False)
+                    result["scanned"] += 1
+                    if res.error:
+                        result["errors"] += 1
+                    elif res.track_filled:
+                        corrected += 1
+                        result["track_filled"] += 1
+                        logger.info(t("import.metafill.corrected",
+                                      artist=fstate.artist, title=fstate.title,
+                                      rel=relpath))
+                        if not fstate.year and "year_retry_after" not in rec:
+                            rec["year_retry_after"] = (
+                                time.time() + _YEAR_RETRY_SECONDS)
+                            dirty = True
+                    continue
             if isinstance(rec, dict) and rec.get("done") and "year_retry_after" not in rec:
                 fstate = backfill_metadata.read_state(path)
                 if fstate is not None and not fstate.year:
@@ -496,7 +518,8 @@ def _metadata_pass(music_dir: str) -> dict:
                 meta = resolve.resolve_metadata(fstate.artist, fstate.title, refresh=True)
             else:
                 meta = resolve.resolve_metadata(fstate.artist, fstate.title)
-            empty = not (meta.year or meta.album_year or meta.album or meta.track)
+            empty = not (meta.year or meta.album_year or meta.album or meta.track
+                         or plan.fill_track)
             if empty:
                 # Resolver miss: retry a few passes, then give up (non-youtube).
                 dirty = _bump_meta_miss(state, relpath, mtime, plan,

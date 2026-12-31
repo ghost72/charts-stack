@@ -115,6 +115,13 @@ Fehler- und Entwarnungsmeldung selbst. Der Watchdog erzeugt dafür keinen zweite
 Status-Push. Ohne diese Bestätigung bleibt die Statusüberwachung aktiv;
 Container- und externe Verbindungsalarme sind davon unabhängig.
 
+Im globalen Modus „Nur Watchdog“ übernimmt der Watchdog auch
+Statusfehler, deren frühere direkte Dienstmeldung bestätigt wurde. Ein bereits
+vom Watchdog gemeldeter Fehler bleibt bis zur Erholung in seiner Zuständigkeit,
+auch wenn der Modus zwischenzeitlich wieder auf „Alle“ wechselt. Nicht jeder
+interne Fehler erzeugt einen überwachten Status; Details im
+[Stack-README](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Diese **dritte Zustandsmaschine** ist rein additiv – die Container- und die
 Externe-Dienste-Maschine bleiben unberührt. Sie nutzt dieselbe Entprell-/
 Erholungs-/Cooldown-Logik wie die Container (ein Status-Fehler ist ein echtes

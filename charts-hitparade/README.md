@@ -1,5 +1,22 @@
 # charts-hitparade
 
+Der globale Benachrichtigungsmodus in charts-config kann auch Hitparade-Fehler
+stummschalten; siehe [Pushover im Stack](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
+Im Modus **Watchdog und Fehllisten** sendet charts-hitparade
+einmal täglich zur Digest-Uhrzeit eine gemeinsame Zusammenfassung der offenen
+Einträge aus `missing.txt` (Charts-Hits) und `missing-hitparade.txt`. Gesendet
+wird nur, wenn mindestens eine Liste Einträge enthält, und an die bestehende
+`PUSHOVER_DEVICE_WATCHDOG`-Empfängerliste. Es wird keine neue Empfängerliste
+benötigt; der Watchdog-Aktivierungsschalter gilt ebenfalls. Der Tagesstatus steht in
+`state/.charts-admin-missing-report.json`.
+Der Push-Titel lautet „Fehlende Charts-Songs“; darunter folgen Datum und eine
+Übersicht der Anzahlen. Die Quellen heissen `🎸 Charts-Hits` und `🏆 Hitparade`.
+Beide Dateien müssen lesbar sein; ansonsten prüft der Scheduler später erneut.
+Bei langen Listen werden Einträge wegen Pushovers Zeichenlimit ausgelassen und
+gezählt. Der Tagesstatus wird vor dem bestmöglichen Versand gespeichert;
+Versandfehler werden am selben Tag nicht automatisch erneut versucht.
+
 Globale Song-Zuordnungen aus [charts-config](../charts-config) haben beim
 nächsten Playlist-Abgleich Vorrang; ungültige Ziele fallen auf normales
 Matching zurück.
@@ -7,9 +24,39 @@ Matching zurück.
 Der Library-Abgleich unterscheidet in Klammern benannte Remixe vom Original;
 Einzelheiten stehen im [Sync-README](../charts-sync/README.md).
 
+Nach passenden Imports, auch aus anderen Quellen, kann charts-import anhand
+des gespeicherten Charts einen Cache-Resync anstossen. Einzelheiten und Grenzen
+der Erkennung stehen im [Import-README](../charts-import/README.md).
+
 `PUSHOVER_DEVICE_HITPARADE` in der zentralen `.env` enthält die Zielgeräte,
 kommagetrennt. Leer = keine Nachricht, ohne globalen Rückfall.
 Gerätevalidierung muss vor dem Versand erfolgreich sein.
+
+Für Benutzer gibt es davon getrennt `PUSHOVER_DEVICE_HITPARADE_USERS`:
+Gerätenamen kommagetrennt im Config-Umgebungseditor eintragen; leer bedeutet
+kein Versand. Auch ein Admin trägt sein persönliches Gerät dort ein. Die
+Geräte müssen zum konfigurierten Pushover-Konto gehören. Der Dienstschalter
+`PUSHOVER_HITPARADE_ENABLED` gilt weiterhin; der globale Modus „Nur Watchdog“
+unterdrückt diese Benutzermeldung nicht.
+
+Am konfigurierten Wochentag vergleicht ein erfolgreicher Abruf die aktuelle
+Ausgabe mit der datierten Vorwoche und meldet Neueintritte mit `#`-Platz.
+Fehlende Titel sind mit `*` und einer Legende am Ende der jeweiligen Nachricht
+als noch nicht in der Library markiert; dies garantiert
+weder einen Download noch die sofortige Navidrome-Sichtbarkeit. Bei langen
+Listen werden mehrere Pushover-Nachrichten gesendet. Ein extrem langer
+einzelner Eintrag kann wegen Pushovers Zeichenlimit gekürzt werden. Gibt es
+keine Neueintritte, wird keine Nachricht gesendet. Ist die Vorwoche nicht
+abrufbar oder enthält eine der beiden Single-Listen nicht genau 100 erkannte
+Titel, unterbleibt die Meldung und der Grund steht im Log.
+
+Auch ein erfolgreicher Startlauf am konfigurierten Wochentag kann die Meldung
+auslösen, gegebenenfalls vor der konfigurierten Uhrzeit. Der Versandstatus in
+`state/.charts-hitparade-user-notifications.json` verhindert Wiederholungen
+pro Chart und Woche und gehört ins State-Backup. Er wird **vor** dem
+bestmöglichen Versand gespeichert: Bei Pushover-Fehlern oder einem Abbruch
+kann eine Nachricht oder ein Teil fehlen und wird nicht automatisch wiederholt.
+Fehler stehen im Log. Der Cache-Resync sendet keine Benutzermeldung.
 
 Holt wöchentlich (sonntags) die **offizielle Schweizer Hitparade** von
 [hitparade.ch](https://hitparade.ch) – die Single-Top-100 –, matcht sie gegen

@@ -2,6 +2,9 @@
 
 # charts-download
 
+The global charts-config notification mode can mute Download notifications; see
+[stack Pushover settings](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 After a search returns HTTP 409, Soulseek login is checked with up to ten
 seconds of waiting plus API response times. Once logged in, the search is
 retried once with a new search ID; further errors abort the run as before. No
@@ -35,6 +38,10 @@ Actual search and processing attempts report their latest outcome to the
 dashboard. A verification request is an observed YouTube error, not an
 automatically solvable challenge. A successful search does not prove a
 matching release was found or imported.
+
+The Download image installs the EJS component matching the pinned yt-dlp
+version and the Deno JavaScript runtime. A YouTube bot-verification request can
+still occur. Do not put cookies or credentials in the repository.
 
 Set `YOUTUBE_FALLBACK=1` to search YouTube **only after slsk returns no matching
 candidates**, not after connection errors, pending transfers or failed enqueue.
@@ -230,7 +237,7 @@ prompts charts-sync to run within ~1 minute (resync trigger).
 | Target                 | slskd downloads (`/volume2/music/Charts/`), triggered via the slskd API |
 | slskd connection       | [`slskd-api`](https://pypi.org/project/slskd-api/) (REST API, API key) |
 | Base image             | `python:3.12-slim` |
-| Dependencies           | `httpx`, `slskd-api`, `yt-dlp`, `mutagen`, `numpy`, `ffmpeg` |
+| Dependencies           | `httpx`, `slskd-api`, `yt-dlp`, `yt-dlp-ejs`, `deno`, `mutagen`, `numpy`, `ffmpeg` |
 | Format                 | **MP3 ≥ `MIN_BITRATE` only** (default 256 kbps) |
 | Prioritization         | Singles/albums before compilations (compilations can be rejected entirely: `REJECT_COMPILATIONS`) |
 | Amount per run         | max. `MAX_PER_RUN` (default 10) |

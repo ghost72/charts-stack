@@ -2,6 +2,9 @@
 
 # charts-recommend
 
+The global charts-config notification mode can also mute Recommend errors; see
+[stack Pushover settings](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Valid global song mappings from [charts-config](../charts-config) count as
 present on the next match; invalid targets fall back to normal matching.
 

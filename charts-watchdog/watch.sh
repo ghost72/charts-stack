@@ -538,8 +538,14 @@ WATCH_STATUS_DIR="${WATCH_STATUS_DIR:-/charts/.charts-status}"
 # WATCH_STATUS_SERVICES: space-separated service names (the <service>.json
 # basenames) to watch. Default = the ten status-writing services.
 WATCH_STATUS_SERVICES="${WATCH_STATUS_SERVICES:-charts-sync charts-hitparade charts-flashback charts-energy charts-recommend charts-import charts-download charts-upgrade charts-digest charts-songrequest}"
+NOTIFICATION_MODE_FILE=/charts/.charts-notification-mode
 
 read_num() { cat "$1" 2>/dev/null || echo 0; }
+
+_service_notifications_enabled() {
+  [ ! -e "$NOTIFICATION_MODE_FILE" ] && return 0
+  [ "$(cat "$NOTIFICATION_MODE_FILE" 2>/dev/null)" = "all" ]
+}
 
 _watch_status() {
   _ws_svc="$1"
@@ -549,7 +555,9 @@ _watch_status() {
   _ws_status="$(_status_field status "$_ws_file")"
   _ws_alarmed="$(read_num "$_ws_dir/st-$_ws_svc.alarm")"
   # A service owns its error/recovery pair only after accepted delivery.
-  if [ "$(_status_field error_notification_owner "$_ws_file")" = "$_ws_svc" ]; then
+  if [ "$_ws_alarmed" != "1" ] &&
+     [ "$(_status_field error_notification_owner "$_ws_file")" = "$_ws_svc" ] &&
+     _service_notifications_enabled; then
     echo 0 > "$_ws_dir/st-$_ws_svc.bad"
     echo 0 > "$_ws_dir/st-$_ws_svc.good"
     echo 0 > "$_ws_dir/st-$_ws_svc.alarm"

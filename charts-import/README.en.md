@@ -2,6 +2,10 @@
 
 # charts-import
 
+The global charts-config mode can mute Import batch and error notifications;
+personal Songrequest notifications remain independent. See
+[stack Pushover settings](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Successful YouTube imports additionally record `youtube_mode=manual` or
 `youtube_mode=automatic` in the import log. Classification uses manifest
 sources and the automatic fallback's stored video ID, not filenames or audio
@@ -9,6 +13,13 @@ bitrate. The existing `source` field and playlist origins remain unchanged.
 The daily Digest uses this marker for separate totals; failed or quarantined
 files do not receive a successful import entry. Manual `accept_anyway=True`
 and all quality checks remain unchanged.
+
+After a successful import, charts-import also requests a Hitparade resync if
+the normalized artist and title match an entry in the saved Hitparade chart
+cache, regardless of import source, including manual YouTube requests. The
+existing `hitparade` source trigger remains. Without a cache this comparison
+is unavailable; other spelling variations are not reliably recognized. The
+Hitparade service performs the resync, which can take minutes on large libraries.
 
 Duplicate checks distinguish explicitly bracketed remixes from the original
 and from other remixes. Other spellings are not reliably covered; configured
@@ -398,11 +409,12 @@ Determines artist/album/title in this order:
    uniform by construction — the same clean year/album/track is written no matter
    where the file came from. Compilation/sampler album titles are rejected via a
    title-safe heuristic (`is_compilation_title`) so a single keeps its real album
-   or the song title, never a "Bravo Hits"-style sampler name. For an
-   **upgrade** (a better file replacing an existing one) the old file's year and
-   album are captured **before** it is trashed and used as a "never worse" floor,
-   so a missed fresh lookup never leaves the replacement with fewer populated
-   fields than before. The resolver only ever *clears* a stale embedded date; it
+   or the song title, never a "Bravo Hits"-style sampler name. If no valid track
+   number can be resolved, the single gets track number `1`. For an
+   **upgrade** (a better file replacing an existing one) the old file's year,
+   album and track number are captured **before** it is trashed and used as a
+   "never worse" floor; an existing track number is retained when the fresh
+   lookup has none. The resolver only ever *clears* a stale embedded date; it
    never adopts the file's own date. All writes keep the mtime stable (Navidrome
    "date added" is unchanged). Knobs: `IMPORT_RESOLVE_ENABLED` (master switch,
    default on), `IMPORT_DEEZER_RESOLVE_LIMIT` (per-pass live Deezer lookup cap,
@@ -418,7 +430,10 @@ Determines artist/album/title in this order:
    **only the manifest songs** (the ones the stack downloaded/imported), **not**
    your hand-curated collection or compilations, and fills **only the MISSING**
    fields — release **year** / real **album** / **track number** — via the same
-   resolver (`app/backfill_metadata.py`). Files that are **not** in the manifest
+   resolver (`app/backfill_metadata.py`). A missing track number is set to `1`
+   even when the resolver has no number; existing positive track numbers are preserved.
+   Previously settled manifest songs missing a track number are also corrected
+   without another metadata lookup. Files that are **not** in the manifest
    are skipped entirely (no year, no album, no track). It is
    strictly **conservative: it never overwrites an existing value** (a
    curated/Lidarr album, a resolver-set year, a positive track number are all
@@ -455,7 +470,8 @@ Determines artist/album/title in this order:
    guaranteed; present years are not replaced (except YouTube as above).
    After backfill, import publishes a dated snapshot of matching manifest MP3s
    to `STATUS_DIR/missing-metadata.json`, including missing year, album and
-   track number and unreadable tags. Album equal to title is a placeholder.
+   track number and unreadable tags. A missing track number is filled as `1`
+   and no longer reported after backfill. Album equal to title is a placeholder.
    Unmatched manifest entries and other files are outside this coverage.
 
    **Album re-correction (opt-in, `scripts/backfill_metadata.py
@@ -946,7 +962,8 @@ python charts-import/scripts/cleanup_flashback_legacy.py
 
 **Conservative metadata backfill over the whole library (one-time).** Fills
 **only the missing** year/album/track on existing library files via the resolver
-and **never overwrites** a present value (one exception: a YouTube-marked year
+and **never overwrites** a present value. If no track number resolves, a missing
+track number is set to `1` (one exception: a YouTube-marked year
 is replaced by the real one). Shares the periodic pass's logic + progress state.
 Run it inside the container (where `/music` is writable), **always `--dry-run`
 first** (the default); add `--apply` to write, `--limit N` to cap:

@@ -2,6 +2,9 @@
 
 # charts-download
 
+Der globale Benachrichtigungsmodus in charts-config kann Download-Meldungen
+stummschalten; siehe [Pushover im Stack](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Bei HTTP 409 während einer slskd-Suche wird der Soulseek-Anmeldestatus über bis
 zu zehn Sekunden Wartezeit beobachtet; API-Antwortzeiten kommen hinzu. Ist die
 Verbindung angemeldet, wird die Suche einmal mit neuer Such-ID wiederholt;
@@ -39,6 +42,11 @@ Tatsächliche Such- und Verarbeitungsversuche melden ihren letzten Ausgang für
 das Dashboard. „Bestätigung erforderlich“ ist ein beobachteter YouTube-Fehler,
 keine automatisch lösbare Prüfung. Erfolgreiche Suche bedeutet nicht, dass ein
 geeigneter Treffer gefunden oder importiert wurde.
+
+Das Download-Image installiert die für das festgelegte yt-dlp passende
+EJS-Komponente und die JavaScript-Laufzeit Deno. Dadurch ist die Laufzeit im
+Container verfügbar; eine YouTube-Bot-Bestätigung kann trotzdem weiterhin
+auftreten. Keine Cookies oder Zugangsdaten dafür ins Repository legen.
 
 `YOUTUBE_FALLBACK=1` aktiviert eine zweite Suche **nur wenn slsk keine passenden
 Kandidaten liefert**, nicht bei slsk-Verbindungsfehlern, laufenden Transfers oder
@@ -240,7 +248,7 @@ von ~1 Minute zu einem Lauf veranlasst (Resync-Trigger).
 | Ziel                   | slskd-Downloads (`/volume2/music/Charts/`), via slskd-API angestoßen |
 | slskd-Anbindung        | [`slskd-api`](https://pypi.org/project/slskd-api/) (REST-API, API-Key) |
 | Basis-Image            | `python:3.12-slim` |
-| Abhängigkeiten         | `httpx`, `slskd-api`, `yt-dlp`, `mutagen`, `numpy`, `ffmpeg` |
+| Abhängigkeiten         | `httpx`, `slskd-api`, `yt-dlp`, `yt-dlp-ejs`, `deno`, `mutagen`, `numpy`, `ffmpeg` |
 | Format                 | **nur MP3 ≥ `MIN_BITRATE`** (Standard 256 kbps) |
 | Priorisierung          | Singles/Alben vor Compilations (Compilations optional ganz ablehnen: `REJECT_COMPILATIONS`) |
 | Menge pro Lauf         | max. `MAX_PER_RUN` (Standard 10) |

@@ -11,6 +11,7 @@ import time
 import httpx
 
 from . import config
+from .notification_mode import service_notifications_enabled
 from .i18n import t
 
 logger = logging.getLogger(__name__)
@@ -91,6 +92,8 @@ def send(title: str, message: str, device: "str | None" = None,
     requested manually via charts-songrequest). An empty string => NO sound
     field => Pushover takes the account default.
     """
+    if device is None and not service_notifications_enabled():
+        return
     enabled = config.PUSHOVER_ENABLED if device is None else config.PUSHOVER_SONGREQUEST_ENABLED
     if not enabled:
         return

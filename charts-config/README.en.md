@@ -2,6 +2,28 @@
 
 # charts-config
 
+## Service notifications
+
+The header's **🔔 Alerts** menu selects all service notifications, watchdog
+only, or **Watchdog and missing lists**, effective immediately for all configured service
+recipients. Personal Songrequest messages remain independent. Existing
+recipient lists and enable switches still apply. The restricted mode also
+mutes direct service errors, and watchdog cannot detect every internal error.
+Any signed-in Config user can change the mode. See the
+[stack Pushover settings](../README.md#pushover-getrennte-empfänger--separate-recipients).
+The daily report combines open Charts-Hits and Hitparade entries and uses the
+existing `PUSHOVER_DEVICE_WATCHDOG` recipient list; no extra recipient setting
+is needed. The existing watchdog enable switch also applies.
+
+## Set up a user
+
+The **👤 Set up a user** tab explains Navidrome and Songrequest accounts,
+digest recipients, and optional ListenBrainz scrobbling. It does not change
+accounts or settings; its button opens the existing `.env` tab. Separate
+Pushover accounts are not automatically connected by the device selector.
+Administrators should also use personal accounts for listening and requests,
+separate from their administrative access.
+
 Target-collision checks distinguish explicitly bracketed remixes from the
 original and other remixes; other spellings are not reliably covered.
 
@@ -758,6 +780,9 @@ unchanged.
 
 `PUSHOVER_DEVICE_<SERVICE>` is associated with the respective service, including
 `SONGREQUEST`. Empty means **no delivery**, with no global device-list fallback.
+The separate `PUSHOVER_DEVICE_HITPARADE_USERS` field configures chart
+new-entry recipients independently of digest and operational Hitparade messages.
+See the [Hitparade README](../charts-hitparade/README.en.md) for details.
 The shared token and user key remain masked credentials in the editor.
 
 Focused offline checks in the private development checkout (from

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title data-i18n="title">charts-config</title>
 <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/static/style.css?v=config58">
+<link rel="stylesheet" href="/static/style.css?v=config60">
 <script src="/static/genre-playlists.js?v=6"></script>
 </head>
 <body>
@@ -18,6 +18,21 @@
     </span>
   </div>
   <div class="meta">
+    <details class="notification-menu" id="notification-menu">
+      <summary data-i18n="notification.menu"></summary>
+      <div class="notification-panel">
+        <h3 data-i18n="notification.title"></h3>
+        <p data-i18n="notification.hint"></p>
+        <label for="notification-mode" data-i18n="notification.label"></label>
+        <select id="notification-mode" disabled>
+          <option value="all" data-i18n="notification.all"></option>
+          <option value="important" data-i18n="notification.important"></option>
+          <option value="missing" data-i18n="notification.missing"></option>
+        </select>
+        <button type="button" id="notification-save" disabled data-i18n="notification.save"></button>
+        <div id="notification-msg" role="status"></div>
+      </div>
+    </details>
     <a class="logout" href="/logout" data-i18n="logout">⎋ Abmelden</a>
   </div>
 </header>
@@ -50,6 +65,8 @@
             data-i18n="config_tabs.tab.nonmp3">🎚️ Nicht-MP3</button>
     <button type="button" class="tab" data-tab="trash"
             data-i18n="config_tabs.tab.trash">🗑 Papierkorb</button>
+    <button type="button" class="tab" data-tab="userguide"
+            data-i18n="userguide.tab">👤 Benutzer einrichten</button>
     <button type="button" class="tab" data-tab="env"
             data-i18n="config_tabs.tab.env">⚙️ .env</button>
   </div>
@@ -64,6 +81,49 @@
     <h2 class="pane-title" id="pane-title"></h2>
     <p class="pane-summary" id="pane-summary"></p>
     <div class="pane-desc finder-hint" id="pane-desc"></div>
+  </div>
+
+  <div class="tabpane" data-pane="userguide" hidden>
+    <div class="userguide">
+      <section class="finder-box userguide-card">
+        <h3 data-i18n="userguide.navidrome_title"></h3>
+        <p data-i18n="userguide.navidrome"></p>
+      </section>
+      <section class="finder-box userguide-card">
+        <h3 data-i18n="userguide.songrequest_title"></h3>
+        <p data-i18n="userguide.songrequest"></p>
+        <p data-i18n="userguide.songrequest_rights"></p>
+      </section>
+      <section class="finder-box userguide-card">
+        <h3 data-i18n="userguide.digest_title"></h3>
+        <p data-i18n="userguide.digest"></p>
+        <p data-i18n="userguide.pushover_privacy"></p>
+        <p data-i18n="userguide.other_notifications"></p>
+        <a href="https://pushover.net/" target="_blank" rel="noopener noreferrer"
+           data-i18n="userguide.pushover_link"></a>
+      </section>
+      <section class="finder-box userguide-card">
+        <h3 data-i18n="userguide.listenbrainz_title"></h3>
+        <p data-i18n="userguide.listenbrainz"></p>
+        <p data-i18n="userguide.recommend"></p>
+        <p data-i18n="userguide.musicbrainz"></p>
+        <p data-i18n="userguide.lastfm"></p>
+        <div class="userguide-links">
+          <a href="https://listenbrainz.org/" target="_blank" rel="noopener noreferrer"
+             data-i18n="userguide.listenbrainz_link"></a>
+          <a href="https://musicbrainz.org/" target="_blank" rel="noopener noreferrer"
+             data-i18n="userguide.musicbrainz_link"></a>
+          <a href="https://www.navidrome.org/docs/usage/features/scrobbling/" target="_blank"
+             rel="noopener noreferrer" data-i18n="userguide.scrobbling_link"></a>
+        </div>
+      </section>
+      <section class="finder-box userguide-card userguide-apply">
+        <h3 data-i18n="userguide.apply_title"></h3>
+        <p data-i18n="userguide.apply"></p>
+        <p data-i18n="userguide.security"></p>
+        <button type="button" id="userguide-open-env" data-i18n="userguide.open_env"></button>
+      </section>
+    </div>
   </div>
 
   <!-- Pane 1: Quellen-Finder (visible on load). The section-specific second
@@ -3650,6 +3710,7 @@ const PANE_HEAD = {
   tageditor: { title: "section.tageditor",         desc: "tageditor.hint",         html: false },
   nonmp3:    { title: "tageditor.nonmp3.heading",  desc: "tageditor.nonmp3.hint",  html: false },
   trash:     { title: "section.trash",             desc: "tageditor.trash.hint",   html: false },
+  userguide: { title: "userguide.tab",              desc: "userguide.hint",         html: false },
 };
 function setPaneHead(tab) {
   const h = PANE_HEAD[tab];
@@ -3704,6 +3765,43 @@ function clearTagEditorSuccessMsg() {
 }
 
 applyStaticI18n();   // populate the static head/body markup once on load
+async function loadNotificationMode() {
+  const mode = document.getElementById("notification-mode");
+  const save = document.getElementById("notification-save");
+  const message = document.getElementById("notification-msg");
+  mode.disabled = save.disabled = true;
+  message.textContent = "";
+  try {
+    const response = await fetch("/api/notification-mode", {cache: "no-store"});
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || t("notification.error"));
+    mode.value = result.mode;
+    mode.disabled = save.disabled = false;
+  } catch (error) {
+    message.textContent = error instanceof TypeError || error instanceof SyntaxError
+      ? t("notification.error") : (error.message || t("notification.error"));
+  }
+}
+async function saveNotificationMode() {
+  const mode = document.getElementById("notification-mode");
+  const save = document.getElementById("notification-save");
+  const message = document.getElementById("notification-msg");
+  mode.disabled = save.disabled = true;
+  try {
+    const response = await fetch("/api/notification-mode", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({mode: mode.value}), cache: "no-store"
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || t("notification.error"));
+    message.textContent = t("notification.saved");
+  } catch (error) {
+    message.textContent = error instanceof TypeError || error instanceof SyntaxError
+      ? t("notification.error") : (error.message || t("notification.error"));
+  } finally {
+    mode.disabled = save.disabled = false;
+  }
+}
 configTabs.forEach(tab => {
   tab.addEventListener("click", () => {
     activateTab(tab.dataset.tab);
@@ -3712,7 +3810,14 @@ configTabs.forEach(tab => {
     if (tab.dataset.tab === "missing") loadMissingSongs();
   });
 });
+document.getElementById("userguide-open-env").addEventListener("click", () => {
+  document.querySelector('.tabs .tab[data-tab="env"]').click();
+});
 setPaneHead("finder");   // fill the header for the default (finder) tab on load
+document.getElementById("notification-save").addEventListener("click", saveNotificationMode);
+document.getElementById("notification-menu").addEventListener("toggle", event => {
+  if (event.currentTarget.open) loadNotificationMode();
+});
 initTagEditor();     // wire the manual tag editor (independent of the finder)
 initArtistScenes();
 initEnvEditor();

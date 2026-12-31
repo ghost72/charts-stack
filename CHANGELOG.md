@@ -12,6 +12,32 @@ deployed together, so a single stack version is the honest unit.
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-31
+
+The latest import resync change has passed focused local tests but has not yet
+been verified through a complete import on the NAS or over multiple days.
+
+### Added
+- Add a user setup guide for Navidrome, Songrequest, digest recipients and
+  optional ListenBrainz scrobbling to Config.
+- Add a global service-notification selector and a daily missing-song summary
+  for existing watchdog recipients.
+- Add optional weekly Hitparade new-entry notifications for listener devices.
+
+### Fixed
+- Default missing single track numbers to `1` on import and metadata backfill;
+  retain an existing track number when an upgrade lookup has none.
+- Include a compatible JavaScript runtime and EJS component in the Download
+  image for yt-dlp. YouTube verification may still block requests.
+- Request a Hitparade cache resync after an import matches a cached chart song,
+  even when the import comes from another source. Matching requires a readable
+  cache and matching normalized names; requests during a resync can be lost.
+- Restore the automatic YouTube fallback setting's description in the Config
+  environment editor in all supported languages.
+
+The daily missing-song report and weekly listener messages use best-effort
+delivery; a failed send is not automatically retried for the same period.
+
 ## [2.7.1] - 2026-12-20
 
 Long-term operation of these changes has not yet been verified.

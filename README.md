@@ -192,6 +192,48 @@ Verfügbarkeitsmeldung unabhängig von seinen Sammelmeldungen. Das Benutzerziel
 aus `USER_PUSHOVER_DEVICES` muss zusätzlich in `PUSHOVER_DEVICE_SONGREQUEST`
 stehen; leer unterdrückt auch Benachrichtigungen älterer Aufträge.
 
+Im Header von charts-config steuert **Meldungen** global die Dienstmeldungen:
+**Alle Dienstmeldungen**, **Nur Watchdog** oder **Watchdog und Fehllisten**.
+Die Auswahl wirkt
+sofort für sämtliche Empfänger der Dienst-Gerätelisten, nicht pro Person.
+Digest, Watchdog und persönliche Songrequest-Meldungen sind unabhängig; für
+sie gelten weiterhin ihre eigenen Empfängerlisten und Aktivierungsschalter.
+Auch die übrigen Dienst-Schalter und Gerätefreigaben bleiben gültig: „Alle“
+aktiviert keine ausgeschalteten Dienste und ergänzt keine Geräte. Normale
+Benutzer nur bei Digest und Songrequest eintragen; Admin-Geräte auch bei den
+gewünschten Diensten. Das Verwaltungs-Admin-Konto ist vom persönlichen
+Navidrome- und Songrequest-Zugang zu trennen. Ist dasselbe Gerät bereits als
+persönlicher Digest-Empfänger eingetragen, ist kein zweiter Admin-Eintrag
+nötig; doppelte Gerätenamen innerhalb der Digest-Liste werden dedupliziert.
+
+„Nur Watchdog“ unterdrückt auch direkte Fehler- und
+Wiederherstellungsmeldungen der übrigen Dienste. Der Watchdog erkennt nicht
+jeden internen Fehler; Status und Logs weiterhin prüfen. Unterdrückte Meldungen
+werden nicht für eine spätere Zustellung vorgemerkt; einzelne Dienste können
+bei einem späteren Lauf erneut melden. Der Modus liegt in
+`state/.charts-notification-mode` und gehört ins State-Backup. Fehlt die Datei,
+gilt zum Erhalt des bisherigen Verhaltens „Alle“. Eine ungültige oder nicht
+lesbare Datei unterdrückt Dienstmeldungen und wird im Log gemeldet.
+
+„Watchdog und Fehllisten“ lässt die Dienstmeldungen ebenfalls auf
+Watchdog beschränkt und sendet zusätzlich einmal täglich eine gemeinsame Liste
+offener Einträge aus `missing.txt` (Charts-Hits) und
+`missing-hitparade.txt` an die bestehende
+`PUSHOVER_DEVICE_WATCHDOG`-Empfängerliste. Der Versand beginnt zur vorhandenen
+Digest-Uhrzeit; ohne offene Einträge wird nichts gesendet. Es gibt keine neue
+Empfänger-Konfiguration; der vorhandene Watchdog-Aktivierungsschalter gilt
+ebenfalls. Der Versandstatus liegt in
+`state/.charts-admin-missing-report.json` und gehört ins State-Backup.
+Die Auswahl speichert `important` in `state/.charts-notification-mode` und
+`enabled` in `state/.charts-admin-missing-mode`; auch diese Dateien gehören ins
+State-Backup. Beide Fehllisten müssen lesbar sein, sonst wird später erneut
+geprüft. Lange Berichte werden auf Pushovers Nachrichtenlimit gekürzt und
+kennzeichnen ausgelassene Einträge. Der Tagesstatus wird vor dem bestmöglichen
+Versand gespeichert: Bei Versandfehlern gibt es am selben Tag keinen
+automatischen erneuten Versuch.
+Der Push-Titel lautet „Fehlende Charts-Songs“; im Text stehen Datum und die
+beiden Quellen mit eigenen Emoji-Überschriften.
+
 All services share one `PUSHOVER_TOKEN` and `PUSHOVER_USER`, but each sender has
 its own comma-separated `PUSHOVER_DEVICE_<SERVICE>` list in the central `.env`.
 Empty or unset means **no notification**, including watchdog alarms. There is
@@ -202,6 +244,22 @@ Device lists are cached for `PUSHOVER_DEVICES_TTL`; recreate senders after
 account-device changes to clear their caches. Songrequest availability messages
 are sent by `charts-import` through a separate channel: user targets stored in
 the manifest must also appear in `PUSHOVER_DEVICE_SONGREQUEST`.
+
+The **Alerts** menu in the charts-config header selects **All service
+notifications** or **Watchdog only**, effective immediately for
+all recipients of the service device lists. Digest, watchdog and personal
+Songrequest notifications remain independent. Existing service enable switches
+and recipient lists still apply; the mode does not add devices or enable
+disabled services. Use personal Navidrome and Songrequest accounts separately
+from administrative access.
+
+The watchdog-only mode also suppresses direct service error and recovery
+notifications; the watchdog cannot detect every internal failure. Suppressed
+messages are not queued, although services may report again on a later run.
+The setting is stored in
+`state/.charts-notification-mode`, included in state backups. A missing file
+preserves the previous behavior (all); an invalid or unreadable file suppresses
+service notifications and logs the error.
 
 ### Installation (one project, one `.env`)
 

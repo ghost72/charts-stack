@@ -2,6 +2,9 @@
 
 # charts-sync
 
+The global charts-config notification mode can also mute Sync errors; see
+[stack Pushover settings](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Explicit global song mappings from [charts-config](../charts-config) take
 precedence in library matching and enter playlists on the next sync; invalid
 targets fall back to normal matching.

@@ -11,6 +11,7 @@ import time
 import httpx
 
 from . import config
+from .notification_mode import service_notifications_enabled
 from .i18n import t
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,25 @@ def _escape_html_keep_tags(text: str) -> str:
 
 def send(title: str, message: str) -> None:
     """Send a Pushover message if configured."""
-    if not config.PUSHOVER_ENABLED:
+    if not service_notifications_enabled():
+        return
+    _send(title, message, config.PUSHOVER_DEVICE)
+
+
+def send_users(title: str, message: str) -> None:
+    """Send a user notification independently of the service-message mode."""
+    _send(title, message, config.PUSHOVER_DEVICE_HITPARADE_USERS)
+
+
+def send_admin_missing(title: str, message: str) -> None:
+    """Send only to the existing watchdog admin devices."""
+    _send(title, message, config.PUSHOVER_DEVICE_WATCHDOG,
+          enabled=config.PUSHOVER_WATCHDOG_ENABLED)
+
+
+def _send(title: str, message: str, recipients: str,
+          *, enabled: bool | None = None) -> None:
+    if not (config.PUSHOVER_ENABLED if enabled is None else enabled):
         return
     if not config.PUSHOVER_TOKEN or not config.PUSHOVER_USER:
         return
@@ -77,7 +96,7 @@ def send(title: str, message: str) -> None:
     # Pushover API accepts only ONE device name per request in the device
     # field, so send a separate message per device. All devices belong to the
     # same Pushover account. Empty means no delivery.
-    devices = list(dict.fromkeys(d.strip() for d in config.PUSHOVER_DEVICE.split(",") if d.strip()))
+    devices = list(dict.fromkeys(d.strip() for d in recipients.split(",") if d.strip()))
     if not devices:
         logger.info(t("notify.devices.empty", title=title))
         return

@@ -24,6 +24,8 @@ from .i18n import t
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_SINGLE_TRACK = "1"
+
 
 # --- mtime preservation -----------------------------------------------------
 # Navidrome derives a song's "date added" from the file mtime. Any content
@@ -414,6 +416,18 @@ def read_existing_year_album(path: str) -> tuple[str, str]:
         return "", ""
 
 
+def normalize_track(value) -> str:
+    """Return a positive leading track number as text, or an empty string."""
+    if not value:
+        return ""
+    head = str(value).split("/", 1)[0].strip()
+    match = re.match(r"\d+", head)
+    if not match:
+        return ""
+    number = int(match.group(0))
+    return str(number) if number > 0 else ""
+
+
 def read_track(path: str) -> int:
     """
     Read the current track number from a library file as a positive int, or 0
@@ -429,13 +443,7 @@ def read_track(path: str) -> int:
         raw = _first_tag(audio, "tracknumber")
         if not raw:
             return 0
-        # Keep the part before a possible "N/M" total, parse the leading int.
-        head = raw.split("/", 1)[0].strip()
-        m = re.match(r"\d+", head)
-        if not m:
-            return 0
-        num = int(m.group(0))
-        return num if num > 0 else 0
+        return int(normalize_track(raw) or "0")
     except Exception:
         return 0
 

@@ -58,7 +58,8 @@ def run_once() -> dict:
 
     if imported:
         _request_resync()
-        if any(_is_hitparade_source(src) for _t, src, *_rest in imported):
+        if (any(_is_hitparade_source(src) for _t, src, *_rest in imported)
+                or _matches_hitparade_cache(imported)):
             _request_hitparade_resync()
         _notify_imported(imported)
         _notify_manual_available(imported)
@@ -131,6 +132,37 @@ def _is_hitparade_source(source: str) -> bool:
     return config.HITPARADE_SOURCE_LABEL in [
         p.strip() for p in (source or "").split("+") if p.strip()
     ]
+
+
+def _matches_hitparade_cache(imported: "list[tuple[str, str, str, str, str, str]]") -> bool:
+    """Detect cached chart songs imported through another source."""
+    cache_file = os.environ.get("CHART_CACHE_FILE", ".charts-hitparade-chart.json")
+    cache_path = os.path.join(config.CHARTS_STATE_DIR, cache_file)
+    try:
+        with open(cache_path, encoding="utf-8") as fh:
+            data = json.load(fh)
+        charts = data.get("charts") if isinstance(data, dict) else None
+        if not isinstance(charts, dict):
+            raise ValueError("invalid charts object")
+        cached = set()
+        for songs in charts.values():
+            if not isinstance(songs, list):
+                raise ValueError("invalid chart entries")
+            for entry in songs:
+                if (not isinstance(entry, list) or len(entry) != 3
+                        or not isinstance(entry[1], str)
+                        or not isinstance(entry[2], str)):
+                    raise ValueError("invalid chart entry")
+                cached.add((_normalize(entry[1]), _normalize(entry[2])))
+    except FileNotFoundError:
+        logger.debug("Hitparade chart cache not found: %s", cache_path)
+        return False
+    except (OSError, UnicodeError, ValueError) as error:
+        logger.warning("Cannot check Hitparade chart cache %s: %s", cache_path, error)
+        return False
+    return any((_normalize(artist), _normalize(title)) in cached
+               for _target, _source, artist, title, _album, _device in imported
+               if artist and title)
 
 
 def _request_hitparade_resync() -> None:

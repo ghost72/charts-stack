@@ -112,6 +112,12 @@ Watchdog does not send a second status push. Without that acknowledgement,
 status monitoring remains active. Container and external connection alerts
 are unaffected.
 
+In watchdog-only mode the watchdog also handles status errors previously
+owned by a service. An error already reported by the watchdog stays with it
+until recovery, even if the mode changes back to all. Not every internal error
+produces a watched status; see
+[stack Pushover settings](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 This **third state machine** is purely additive – the container and the
 external-services machines are untouched. It reuses the same debounce/recovery/
 cooldown logic as the containers (a status error is a real problem) but a

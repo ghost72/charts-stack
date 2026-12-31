@@ -1,5 +1,33 @@
 # charts-config
 
+## Dienstbenachrichtigungen
+
+Im Header unter **🔔 Meldungen** zwischen **Alle Dienstmeldungen**,
+**Nur Watchdog** und **Watchdog und Fehllisten** wählen und speichern.
+Die Einstellung gilt sofort
+global für alle Empfänger der Dienst-Gerätelisten; die bestehenden
+Aktivierungsschalter und Empfängerlisten bleiben massgebend. Digest, Watchdog
+und persönliche Songrequest-Meldungen sind unabhängig. Auch Dienstfehler werden
+im eingeschränkten Modus unterdrückt; der Watchdog erkennt nicht jeden
+internen Fehler. Weitere Einzelheiten und Backup-Hinweise stehen im
+[Stack-README](../README.md#pushover-getrennte-empfänger--separate-recipients).
+Der tägliche Bericht kombiniert die offenen Charts-Hits- und Hitparade-Listen
+und verwendet die bereits konfigurierte `PUSHOVER_DEVICE_WATCHDOG`-Empfängerliste.
+Der bestehende Watchdog-Aktivierungsschalter gilt ebenfalls; es ist keine
+zusätzliche Empfängerkonfiguration nötig.
+Jeder angemeldete Config-Benutzer kann den Modus ändern.
+
+## Benutzer einrichten
+
+Der Tab **👤 Benutzer einrichten** erklärt Navidrome- und Songrequest-Zugänge,
+Digest-Empfänger und optionales ListenBrainz-Scrobbling. Er verändert selbst
+keine Konten oder Einstellungen; der Button öffnet den bestehenden `.env`-Tab.
+Separate Pushover-Konten sind über die Geräteauswahl nicht automatisch angebunden.
+Auch Administratoren verwenden zum Hören und Anfordern persönliche
+Benutzerzugänge; das Navidrome-Administrationskonto ist dafür nicht nötig.
+Ein bereits als persönlicher Digest-Empfänger eingetragenes Admin-Gerät braucht
+keinen zweiten Digest-Eintrag.
+
 Die Zielkollisionsprüfung unterscheidet ausdrücklich in Klammern benannte
 Remixe vom Original und von anderen Remixen; andere Schreibweisen sind nicht
 zuverlässig abgedeckt.
@@ -851,6 +879,9 @@ Die Pushover-Auswahl `PUSHOVER_DEVICE_<SERVICE>` wird dem jeweiligen Dienst
 zugeordnet, einschliesslich `SONGREQUEST`. Leer bedeutet **kein Versand**;
 es gibt keinen Rückgriff auf eine globale Geräteliste. Token und Benutzerschlüssel
 bleiben gemeinsame, im Editor verdeckte Zugangsdaten.
+Das separate Feld `PUSHOVER_DEVICE_HITPARADE_USERS` legt die Empfänger der
+Hitparaden-Neueintritte fest; es ist unabhängig von Digest und technischen
+Hitparade-Meldungen. Details stehen im [Hitparade-README](../charts-hitparade/README.md).
 
 Gezielte Offline-Prüfung in der privaten Entwicklungsarbeitskopie (aus
 `charts-config/`, nur synthetische Testdateien; Tests sind nicht im öffentlichen

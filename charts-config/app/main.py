@@ -27,7 +27,7 @@ from fastapi.responses import (HTMLResponse, JSONResponse, RedirectResponse,
 from fastapi.staticfiles import StaticFiles
 
 from . import (artist_scenes, audio, collector, config, convert, editor,
-               env_editor, i18n, library, missing_songs, playlist_rules, song_mappings,
+               env_editor, i18n, library, missing_songs, notification_settings, playlist_rules, song_mappings,
                sound_check, trash)
 
 logging.basicConfig(level=logging.INFO,
@@ -255,6 +255,36 @@ def _env_editor_error(err: "env_editor.EnvEditorError") -> JSONResponse:
         content={"error": i18n.t(f"config.env.{err.code}")},
         headers={"Cache-Control": "no-store"},
     )
+
+
+@app.get("/api/notification-mode")
+async def api_notification_mode_get(request: Request):
+    if not _current_user(request):
+        return JSONResponse(status_code=401, content={"error": i18n.t("config.api.not_authed")})
+    try:
+        mode = notification_settings.read_mode(config.ARTIST_DATA_DIR)
+    except (OSError, UnicodeError, ValueError):
+        logger.exception("Could not read notification mode")
+        return JSONResponse(status_code=500, content={"error": i18n.t("config.ui.notification.error")})
+    return JSONResponse({"mode": mode}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/notification-mode")
+async def api_notification_mode_save(request: Request):
+    if not _current_user(request):
+        return JSONResponse(status_code=401, content={"error": i18n.t("config.api.not_authed")})
+    payload = await _json_payload(request)
+    if isinstance(payload, JSONResponse):
+        return payload
+    mode = payload.get("mode")
+    if not isinstance(mode, str) or mode not in ("all", "important", "missing"):
+        return JSONResponse(status_code=400, content={"error": i18n.t("config.ui.notification.invalid")})
+    try:
+        notification_settings.write_mode(config.ARTIST_DATA_DIR, mode)
+    except OSError:
+        logger.exception("Could not save notification mode")
+        return JSONResponse(status_code=500, content={"error": i18n.t("config.ui.notification.error")})
+    return JSONResponse({"mode": mode}, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/env")

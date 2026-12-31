@@ -1,5 +1,8 @@
 # charts-energy
 
+Der globale Benachrichtigungsmodus in charts-config kann auch Energy-Fehler
+stummschalten; siehe [Pushover im Stack](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Globale Song-Zuordnungen aus [charts-config](../charts-config) gelten im OWN-
 und LIBRARY-Abgleich; FEED-Titel werden von charts-sync abgeglichen. Ungültige
 Ziele fallen auf normales Matching zurück.

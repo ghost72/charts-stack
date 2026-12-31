@@ -2,6 +2,9 @@
 
 # charts-upgrade
 
+The global charts-config notification mode can mute Upgrade notifications; see
+[stack Pushover settings](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 ## Optional sound screening
 
 `UPGRADE_SOUND_CHECK_ENABLED=1` enables this separate, default-off, read-only

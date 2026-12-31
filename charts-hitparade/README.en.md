@@ -2,15 +2,60 @@
 
 # charts-hitparade
 
+The global charts-config notification mode can also mute Hitparade errors; see
+[stack Pushover settings](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
+In **Watchdog and missing lists** mode, charts-hitparade sends one
+daily summary at the digest time combining open entries from `missing.txt`
+(Charts-Hits) and `missing-hitparade.txt`. It sends only when at least one list
+has entries, using the existing `PUSHOVER_DEVICE_WATCHDOG` recipient list. No
+new recipient list is needed; the watchdog enable switch also applies. The
+daily deduplication state is stored in
+`state/.charts-admin-missing-report.json`.
+The push title is “Missing chart songs”, followed by the date, a count summary
+and separate `🎸 Charts-Hits` and `🏆 Hitparade` headings.
+Both files must be readable; otherwise the scheduler checks again later. Long
+lists are truncated to Pushover's message limit and omitted entries are counted.
+Daily state is saved before the best-effort send, so delivery failures are not
+retried automatically that day.
+
 Global song mappings from [charts-config](../charts-config) take precedence
 on the next playlist match; invalid targets fall back to normal matching.
 
 Library matching distinguishes bracketed remixes from the original; see the
 [Sync README](../charts-sync/README.en.md) for details.
 
+After matching imports, including imports from other sources, charts-import
+can request a cache resync. See the [Import README](../charts-import/README.en.md)
+for detection rules and limitations.
+
 Set `PUSHOVER_DEVICE_HITPARADE` in the central `.env` to comma-separated account
 device names. Empty means no notification; there is no global fallback.
 Device validation must succeed before delivery.
+
+`PUSHOVER_DEVICE_HITPARADE_USERS` separately lists comma-separated devices
+for weekly new-entry notifications; configure it in the Config environment
+editor. Empty means no delivery. Administrators include their personal device
+just like other listeners. Devices must belong to the configured Pushover
+account. `PUSHOVER_HITPARADE_ENABLED` still applies, but the global
+"watchdog only" service-message mode does not suppress these user messages.
+
+On the configured weekday, a successful fetch compares the current chart to
+the dated previous week and reports new entries with their `#` position.
+Missing titles are marked with `*` and a legend at the end of each affected
+message; this guarantees neither
+a download nor immediate Navidrome visibility. Long lists are split into
+multiple Pushover messages; an exceptionally long individual entry can be
+shortened to fit the limit. No entries means no message. If the previous
+chart cannot be fetched or either singles chart has fewer or more than 100
+parsed entries, the message is skipped and the reason logged.
+
+A successful startup fetch on that weekday can also send, even before the
+scheduled time. `state/.charts-hitparade-user-notifications.json` prevents
+repeat messages per chart and week and should be included in state backups.
+It is saved **before** best-effort sending: a Pushover failure or interruption
+may cause a message or part to be lost without automatic retry. Errors are
+logged. Cached resyncs do not send user messages.
 
 Fetches the **official Swiss charts** from [hitparade.ch](https://hitparade.ch)
 weekly (Sundays) – the singles Top 100 –, matches them against your library and

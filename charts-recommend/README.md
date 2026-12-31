@@ -2,6 +2,9 @@
 
 # charts-recommend
 
+Der globale Benachrichtigungsmodus in charts-config kann auch Recommend-Fehler
+stummschalten; siehe [Pushover im Stack](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Gültige globale Song-Zuordnungen aus [charts-config](../charts-config)
 gelten beim nächsten Abgleich als vorhanden; ungültige Ziele fallen auf
 normales Matching zurück.

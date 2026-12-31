@@ -2,6 +2,9 @@
 
 # charts-energy
 
+The global charts-config notification mode can also mute Energy errors; see
+[stack Pushover settings](../README.md#pushover-getrennte-empfänger--separate-recipients).
+
 Global song mappings from [charts-config](../charts-config) apply to OWN and
 LIBRARY matching; FEED tracks are matched by charts-sync. Invalid targets fall
 back to normal matching.
