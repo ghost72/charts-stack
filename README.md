@@ -246,8 +246,11 @@ are sent by `charts-import` through a separate channel: user targets stored in
 the manifest must also appear in `PUSHOVER_DEVICE_SONGREQUEST`.
 
 The **Alerts** menu in the charts-config header selects **All service
-notifications** or **Watchdog only**, effective immediately for
-all recipients of the service device lists. Digest, watchdog and personal
+notifications**, **Watchdog only**, or **Watchdog and missing lists**,
+effective immediately for all recipients of the service device lists. In the
+last mode, a daily summary of open chart and Hitparade missing-list entries is
+sent to the existing watchdog recipients at the digest time; the watchdog
+enable switch also applies. Digest, watchdog and personal
 Songrequest notifications remain independent. Existing service enable switches
 and recipient lists still apply; the mode does not add devices or enable
 disabled services. Use personal Navidrome and Songrequest accounts separately
